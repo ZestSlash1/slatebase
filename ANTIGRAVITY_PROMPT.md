@@ -1,71 +1,85 @@
-# Antigravity Build Prompt — Slatebase (continuation)
+# Antigravity Build Prompt — Slatebase (v3: code is pushed, your turn is physical infra + deploy)
 
-Paste this into Antigravity. It picks up exactly where your last session left off — infra is already scaffolded, this covers what's still missing: brand asset integration, and finishing the control-plane build per SPEC.md.
+Paste this into Antigravity. It picks up after the previous session's brand-asset/control-plane work and after a
+separate Claude Code session did a repo + CI + Docker readiness pass. Your job now is everything that requires
+hands on the actual server: pulling the code down, filling in real secrets, bringing the stack up, and verifying
+the hardware/DR checklist that can't be confirmed from a repo diff.
 
 ---
 
-## Context: what's already done
+## Context: what changed since your last session
 
-The Cloudflare Tunnel + Traefik + MinIO infrastructure is live per the architecture below. Domain is **slatebase.dev** (confirm this is final — earlier planning docs referenced slatebase.io, standardize on .dev going forward unless told otherwise).
+**The repo is now on GitHub:** `https://github.com/ZestSlash1/slatebase` (private, `master` branch). It was not a
+git repo before — it is now, with a GitHub Actions CI workflow (`.github/workflows/ci.yml`) that runs
+typecheck → lint → build on every push, currently green.
 
-```
-Cloudflare Anycast Edge (DNS: *.slatebase.dev + slatebase.dev, Edge TLS 1.3)
-        │ Outbound Tunnel (CGNAT Traversal)
-        ▼
-Physical Server (Docker Host)
-  cloudflared → Traefik v3 Reverse Proxy
-        │
-        ├── Tenant Pod A (Appwrite+DB)
-        ├── Tenant Pod B (Appwrite+DB)
-        │
-        └── Local MinIO S3 (NVMe)
-                │ Nightly AES-256 encrypted sync
-                ▼
-        Off-Site DR: Backblaze B2
-```
+**Marketing copy was rewritten** on `apps/web/src/app/page.tsx` per `marketing-copy-v1.md` — honest tone, no
+uptime/customer-count claims we can't back up yet, and the direct Supabase/Firebase comparison table was removed
+(premature for beta, per that doc's own guidance). A `/status` route was added
+(`apps/web/src/app/status/page.tsx`) with the beta/no-formal-SLA notice, and a placeholder "Live metrics" section
+that explicitly does not fabricate uptime numbers — that's your section to fill in once real monitoring exists
+(see §3 below).
 
-**Already running:**
-- Cloudflare Tunnel (`slatebase-prod`) routing `slatebase.dev` and `*.slatebase.dev` to Traefik
-- Traefik v3 reverse proxy on `traefik-public` Docker network
-- MinIO S3 for local object storage
-- Next.js control plane dev server (port 3005, since 3000/3001 are occupied on this host)
-- Fastify provisioning microservice (port 4050)
-- rclone config staged for nightly Backblaze B2 backup sync
+**Docker/CI readiness landed:**
+- `apps/web/Dockerfile` (Next.js `standalone` output, verified it traces the npm-workspace deps correctly)
+- `apps/provisioning-svc/Dockerfile` (needs the host Docker socket mounted at runtime — it orchestrates tenant
+  containers via `dockerode`)
+- `infra/docker-compose.control-plane.yml` — brings up both services on the existing `traefik-public` network
+  with Traefik routing labels for `slatebase.dev` / `www.slatebase.dev` (web) and `api.slatebase.dev`
+  (provisioning). No changes needed to `infra/cloudflare-tunnel/config.yml` — its existing `*.slatebase.dev`
+  wildcard ingress already covers `api.slatebase.dev`, confirm this is still true rather than re-adding it.
+- `apps/provisioning-svc/.env.example` — flags that `STRIPE_WEBHOOK_SECRET` is required and not yet wired up
 
-**Still needed from this session onward:**
+**A real security gap was found and left for you, not silently patched:** `POST /api/webhooks/stripe` in
+`apps/provisioning-svc/src/index.ts` currently provisions a live tenant container on any
+`checkout.session.completed` payload with **no Stripe signature verification**. As written, anyone who finds that
+URL can POST a forged event and get a free backend provisioned. This must be fixed before that endpoint is
+reachable from the public internet — see §1.
 
-## 1. Brand asset integration (do this first — it's small and unblocks UI work)
+---
 
-Five SVG files are provided alongside this prompt (in `design/brand/`):
-- `Slatebase_Mark.svg` — indigo icon mark, standalone
-- `Slatebase_White_Mark.svg` — white icon mark, for dark backgrounds
-- `Slatebase_App_Icon.svg` — 1024×1024 rounded-square app icon, indigo bg + white mark baked in
-- `Slatebase_Lockup.svg` — horizontal mark + wordmark lockup (primary logo)
-- `Slatebase_Vector_Logo_Sheet.svg` — reference only, do not ship in production
+## 1. Fix the Stripe webhook signature verification (do this before anything is exposed publicly)
 
-Wire these in as follows:
-- Copy all five into `apps/web/public/brand/`
-- Generate favicon set (`favicon.ico`, `apple-touch-icon.png`, standard PNG sizes) from `Slatebase_App_Icon.svg` using `@resvg/resvg-js` or `sharp` at build time — don't hand-export these, script it so it regenerates if the source SVG changes
-- Header component: use `Slatebase_Lockup.svg` at full width when the viewport allows, collapse to `Slatebase_Mark.svg` alone below the `sm` breakpoint (matches the responsiveness rules in SPEC.md §5)
-- Dark-mode dashboard (default per SPEC.md §5): swap to `Slatebase_White_Mark.svg` — never render the indigo mark against the near-black canvas background, contrast fails
-- Do not modify, recolor, skew, or add effects to any of these files — usage rules are documented in SPEC.md §5.5, follow them exactly
+- Add the `stripe` npm package to `apps/provisioning-svc`
+- Fastify parses JSON bodies by default; you need the **raw** request body to verify a Stripe signature. Register
+  a `content-type` parser for `application/json` on this route (or globally with `rawBody: true` via
+  `@fastify/rawbody` — either is fine, pick whichever is less invasive) so you can call
+  `stripe.webhooks.constructEvent(rawBody, signatureHeader, STRIPE_WEBHOOK_SECRET)` before trusting `event.type`
+- Reject with 400 on a signature mismatch or missing `stripe-signature` header — do not fall through to
+  provisioning
+- Read `STRIPE_WEBHOOK_SECRET` from `process.env` (already referenced in `.env.example`) — get the real value from
+  the Stripe Dashboard's webhook endpoint config once the endpoint is live at `https://api.slatebase.dev`
 
-## 2. Continue control-plane build per SPEC.md
+## 2. Pull the repo and deploy the control plane
 
-Reference the attached `SPEC.md` in full — sections most relevant to remaining work:
-- **§2** — confirm current scaffold matches the stack exactly (Next.js 15 App Router, tRPC, Zustand, TanStack Query, Radix/shadcn, Framer Motion, GSAP)
-- **§3** — the provisioning service on port 4050 should implement the signup → Stripe webhook → Docker Compose spin-up flow described here; confirm resource tiers (Starter/Builder/Pro/Scale) are enforced as container resource limits, not just billing metadata
-- **§4** — build toward the v1 feature scope only; explicitly do not start on v1.1+ items (Messaging, edge geo-distribution, self-service restore, template marketplace)
-- **§5** — this is the one to not shortcut: dark-mode-default, Geist typography, 8px grid, Framer Motion spring configs (`stiffness: 300, damping: 30`), GSAP ScrollTrigger on the marketing site only, skeleton-shimmer loading states, and the bespoke animated provisioning-progress sequence called out as a "worth disproportionate design investment" moment — build that one with real care, it's the first impression of the product working
-- **§6** — do not add any auto-renewal/billing UI copy or ToS text yet; that's being drafted separately and will be handed to you once ready
+- On the physical server: clone or pull `https://github.com/ZestSlash1/slatebase` (private repo — you'll need
+  access; ask the human operator for a deploy key or PAT if the host isn't already authenticated as ZestSlash1)
+- Reconcile with whatever is currently running on that host from the earlier session — diff before overwriting
+  anything that isn't in git yet
+- Populate real secrets on the host (not committed): `STRIPE_WEBHOOK_SECRET`, `CLOUDFLARE_TUNNEL_TOKEN`, MinIO/B2
+  credentials per `infra/minio/.env.example` and `infra/backups/rclone.conf.example`
+- Bring up the control plane:
+  ```
+  docker compose -f infra/docker-compose.control-plane.yml up -d --build
+  ```
+- Confirm `slatebase-web` and `slatebase-provisioning` are both healthy behind Traefik, and that TLS certs
+  actually issue for `slatebase.dev`, `www.slatebase.dev`, and `api.slatebase.dev` (Let's Encrypt DNS challenge —
+  check Traefik logs for ACME errors, don't just assume it worked)
 
-## 3. Hardware/DR hardening — confirm these are actually done, not just scripted
+## 3. Hardware/DR checklist — still pending from before, confirm with the human operator, don't guess
 
-- UPS is physically connected to server + router (can't verify this from code — confirm with the human operator)
-- `infra/backups/backup-to-b2.sh` cron job is actually enabled and has run at least once successfully — verify a real backup exists in the B2 bucket, don't just confirm the script exists
-- Uptime Kuma or BetterStack is actually pinging `slatebase.dev` and a public status page is live
-- Publish the "Beta — no formal uptime SLA yet" notice on the status page per SPEC.md §Infrastructure — this needs real copy, flag if you need it drafted
+- UPS is physically connected to server + router
+- `infra/backups/backup-to-b2.sh` has actually run via cron and produced a non-zero-byte archive in the B2 bucket
+  — verify the object exists, don't just confirm the script and cron entry exist
+- Uptime Kuma or BetterStack has an active monitor actually pinging `https://slatebase.dev/health` and
+  `https://api.slatebase.dev/health`
+- Once that monitor is live and has real data: replace the "Live metrics" placeholder text in
+  `apps/web/src/app/status/page.tsx` with the real embed/numbers. Keep the honesty bar from
+  `marketing-copy-v1.md` — no rounding up, no invented history predating when the monitor actually went live
 
 ## 4. Report back
 
-When you've made progress, produce a short status note covering: what's now live vs. still pending from the list above, any deviations from SPEC.md and why, and any blockers that need a decision from the human operator (not something you should guess past).
+Same format as before: what's now live vs. still pending from this list, any deviations and why, and anything
+that needs a decision from the human operator rather than a guess — particularly repo access on the server and
+where the real Stripe/B2/Cloudflare secrets are meant to live long-term (a secrets manager vs. a `.env` file on
+the host).

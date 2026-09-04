@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # Cloudflare Tunnel (cloudflared) Deployment for Slatebase
 # Enables outbound-only ingress from residential home network to Cloudflare Edge
 # No open ports, works behind CGNAT, terminates TLS at edge for *.slatebase.dev
@@ -16,8 +16,13 @@ services:
     restart: unless-stopped
     networks:
       - traefik-public
+    env_file:
+      - path: ../../.env
+        required: false
+      - path: .env
+        required: false
     environment:
-      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
     command: tunnel --no-autoupdate run
     deploy:
       resources:

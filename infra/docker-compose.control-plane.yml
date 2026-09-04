@@ -42,11 +42,16 @@ services:
     restart: unless-stopped
     networks:
       - traefik-public
+    env_file:
+      - path: ../.env
+        required: false
+      - path: ../apps/provisioning-svc/.env
+        required: false
     environment:
       - NODE_ENV=production
       - PORT=4050
       - HOST=0.0.0.0
-      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}
     volumes:
       # Required so this service can provision/manage tenant containers on the host.
       - /var/run/docker.sock:/var/run/docker.sock

@@ -1,5 +1,7 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
+import fastifyRawBody from 'fastify-raw-body';
+import Stripe from 'stripe';
 import { db, PLAN_TIERS, PlanTier, CloudRegion } from '@slatebase/db';
 import { orchestrator } from './docker-driver';
 
@@ -9,10 +11,19 @@ const server = Fastify({
   },
 });
 
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_dummy_placeholder');
+
 async function bootstrap() {
   await server.register(cors, {
     origin: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  });
+
+  await server.register(fastifyRawBody, {
+    field: 'rawBody',
+    global: false,
+    encoding: 'utf8',
+    runFirst: true,
   });
 
   // Health check
@@ -30,81 +41,101 @@ async function bootstrap() {
   // Stripe Webhook Endpoint (§3: signup -> Stripe webhook -> Docker spin-up)
   // --------------------------------------------------------------------------
   server.post<{
-    Body: {
-      type: string;
-      id?: string;
-      data: {
-        object: any;
-      };
-    };
-  }>('/api/webhooks/stripe', async (request, reply) => {
-    const event = request.body;
-
-    if (!event || !event.type) {
-      return reply.status(400).send({ error: 'Invalid Stripe event payload' });
-    }
-
-    console.log(`[Stripe Webhook] Received event: ${event.type}`);
-
-    if (event.type === 'checkout.session.completed') {
-      const session = event.data.object;
-      const metadata = session.metadata || {};
-
-      const name = metadata.tenantName || metadata.name || session.customer_details?.name || 'Production Backend';
-      const rawSlug = metadata.tenantSlug || metadata.slug || `tenant-${Math.random().toString(36).substring(2, 8)}`;
-      const plan: PlanTier = (metadata.plan as PlanTier) || 'builder';
-      const region: CloudRegion = (metadata.region as CloudRegion) || 'hetzner-fsn1';
-      const customerId = session.customer;
-      const subscriptionId = session.subscription;
-
-      const cleanSlug = rawSlug.toLowerCase().replace(/[^a-z0-9-]/g, '-');
-      const existing = db.getTenantBySlug(cleanSlug);
-
-      if (existing) {
-        console.log(`[Stripe Webhook] Tenant slug '${cleanSlug}' already exists. Skipping duplicate provisioning.`);
-        return reply.status(200).send({ received: true, status: 'already_provisioned', tenantId: existing.id });
+    Body: any;
+  }>(
+    '/api/webhooks/stripe',
+    {
+      config: {
+        rawBody: true,
+      },
+    },
+    async (request, reply) => {
+      const signature = request.headers['stripe-signature'];
+      if (!signature || typeof signature !== 'string') {
+        server.log.warn('[Stripe Webhook] Rejected: Missing or invalid stripe-signature header');
+        return reply.status(400).send({ error: 'Missing or invalid stripe-signature header' });
       }
 
-      const limits = PLAN_TIERS[plan] || PLAN_TIERS.builder;
+      const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+      if (!webhookSecret) {
+        server.log.error('[Stripe Webhook] Rejected: STRIPE_WEBHOOK_SECRET is not configured in environment');
+        return reply.status(500).send({ error: 'Stripe webhook secret is not configured' });
+      }
 
-      // 1. Provision isolated container stack with strict cgroup limits
-      const stack = await orchestrator.provisionTenantStack({
-        tenantSlug: cleanSlug,
-        plan: limits,
-        region,
-        rootDomain: 'slatebase.dev',
-      });
+      let event: Stripe.Event;
+      try {
+        const rawBody = (request as any).rawBody;
+        if (!rawBody) {
+          return reply.status(400).send({ error: 'Missing raw request body for signature verification' });
+        }
+        event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
+      } catch (err: any) {
+        server.log.warn(`[Stripe Webhook] Signature verification failed: ${err.message}`);
+        return reply.status(400).send({ error: `Webhook signature verification failed: ${err.message}` });
+      }
 
-      // 2. Persist tenant in control-plane database
-      const tenant = db.createTenant({
-        name,
-        slug: cleanSlug,
-        plan,
-        region,
-        organizationId: metadata.organizationId || 'org_acme_01',
-      });
+      console.log(`[Stripe Webhook] Verified event: ${event.type}`);
 
-      console.log(`[Stripe Webhook] Successfully provisioned stack for customer [${customerId}] -> tenant [${cleanSlug}] on ${plan} tier`);
+      if (event.type === 'checkout.session.completed') {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const metadata = (session.metadata || {}) as Record<string, string>;
 
-      return reply.status(201).send({
-        received: true,
-        status: 'provisioned',
-        tenantId: tenant.id,
-        slug: tenant.slug,
-        endpoint: tenant.endpointUrl,
-        resourceLimits: stack.resourceLimits,
-      });
+        const name = metadata.tenantName || metadata.name || session.customer_details?.name || 'Production Backend';
+        const rawSlug = metadata.tenantSlug || metadata.slug || `tenant-${Math.random().toString(36).substring(2, 8)}`;
+        const plan: PlanTier = (metadata.plan as PlanTier) || 'builder';
+        const region: CloudRegion = (metadata.region as CloudRegion) || 'hetzner-fsn1';
+        const customerId = session.customer;
+        const subscriptionId = session.subscription;
+
+        const cleanSlug = rawSlug.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+        const existing = db.getTenantBySlug(cleanSlug);
+
+        if (existing) {
+          console.log(`[Stripe Webhook] Tenant slug '${cleanSlug}' already exists. Skipping duplicate provisioning.`);
+          return reply.status(200).send({ received: true, status: 'already_provisioned', tenantId: existing.id });
+        }
+
+        const limits = PLAN_TIERS[plan] || PLAN_TIERS.builder;
+
+        // 1. Provision isolated container stack with strict cgroup limits
+        const stack = await orchestrator.provisionTenantStack({
+          tenantSlug: cleanSlug,
+          plan: limits,
+          region,
+          rootDomain: 'slatebase.dev',
+        });
+
+        // 2. Persist tenant in control-plane database
+        const tenant = db.createTenant({
+          name,
+          slug: cleanSlug,
+          plan,
+          region,
+          organizationId: metadata.organizationId || 'org_acme_01',
+        });
+
+        console.log(`[Stripe Webhook] Successfully provisioned stack for customer [${customerId}] -> tenant [${cleanSlug}] on ${plan} tier`);
+
+        return reply.status(201).send({
+          received: true,
+          status: 'provisioned',
+          tenantId: tenant.id,
+          slug: tenant.slug,
+          endpoint: tenant.endpointUrl,
+          resourceLimits: stack.resourceLimits,
+        });
+      }
+
+      if (event.type === 'customer.subscription.deleted') {
+        const subscription = event.data.object as Stripe.Subscription;
+        console.log(`[Stripe Webhook] Subscription canceled: ${subscription.id}`);
+        // Suspend tenant if mapped
+        return reply.status(200).send({ received: true, status: 'subscription_canceled' });
+      }
+
+      return reply.status(200).send({ received: true, ignored: true });
     }
-
-    if (event.type === 'customer.subscription.deleted') {
-      const subscription = event.data.object;
-      console.log(`[Stripe Webhook] Subscription canceled: ${subscription.id}`);
-      // Suspend tenant if mapped
-      return reply.status(200).send({ received: true, status: 'subscription_canceled' });
-    }
-
-    return reply.status(200).send({ received: true, ignored: true });
-  });
+  );
 
   // --------------------------------------------------------------------------
   // Simulate Stripe Checkout Session Initiation (§3)

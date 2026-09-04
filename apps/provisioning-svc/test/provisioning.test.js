@@ -76,4 +76,56 @@ describe('Slatebase Provisioning Service Core Logic', () => {
     assert.strictEqual(mockStripeSession.customer, 'cus_xyz987');
     assert.strictEqual(mockStripeSession.subscription, 'sub_123456');
   });
+
+  test('validates Stripe webhook signature with stripe SDK', () => {
+    const Stripe = require('stripe');
+    const stripe = new Stripe('sk_test_mock_key');
+    const webhookSecret = 'whsec_test_secret_1234567890';
+    const payload = JSON.stringify({
+      id: 'evt_test_webhook_123',
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_test_session_456',
+          metadata: {
+            tenantSlug: 'test-slug',
+            plan: 'builder',
+          },
+        },
+      },
+    });
+
+    // 1. Valid signature passes verification
+    const validHeader = stripe.webhooks.generateTestHeaderString({
+      payload,
+      secret: webhookSecret,
+    });
+
+    const event = stripe.webhooks.constructEvent(payload, validHeader, webhookSecret);
+    assert.strictEqual(event.id, 'evt_test_webhook_123');
+    assert.strictEqual(event.type, 'checkout.session.completed');
+    assert.strictEqual(event.data.object.id, 'cs_test_session_456');
+
+    // 2. Tampered signature throws signature verification error
+    const forgedHeader = validHeader.replace(/v1=[a-f0-9]+/, 'v1=forgedsignature000000000000000000000000000000000000000000000000');
+    assert.throws(
+      () => {
+        stripe.webhooks.constructEvent(payload, forgedHeader, webhookSecret);
+      },
+      (err) => {
+        return err.message.includes('No signatures found matching the expected signature for payload');
+      }
+    );
+
+    // 3. Tampered payload with original signature throws mismatch
+    const tamperedPayload = payload.replace('builder', 'scale');
+    assert.throws(
+      () => {
+        stripe.webhooks.constructEvent(tamperedPayload, validHeader, webhookSecret);
+      },
+      (err) => {
+        return err.message.includes('No signatures found matching the expected signature for payload');
+      }
+    );
+  });
 });

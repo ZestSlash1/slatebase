@@ -9,3 +9,7 @@ build
 .env.local
 .env.*.local
 *.tsbuildinfo
+rclone.conf
+**/rclone.conf
+acme.json
+**/acme.json
