@@ -25,8 +25,7 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.slatebase-web.rule=Host(`slatebase.dev`) || Host(`www.slatebase.dev`)"
-      - "traefik.http.routers.slatebase-web.entrypoints=websecure"
-      - "traefik.http.routers.slatebase-web.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.slatebase-web.entrypoints=web"
       - "traefik.http.services.slatebase-web.loadbalancer.server.port=3005"
     deploy:
       resources:
@@ -58,8 +57,7 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.slatebase-provisioning.rule=Host(`api.slatebase.dev`)"
-      - "traefik.http.routers.slatebase-provisioning.entrypoints=websecure"
-      - "traefik.http.routers.slatebase-provisioning.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.slatebase-provisioning.entrypoints=web"
       - "traefik.http.services.slatebase-provisioning.loadbalancer.server.port=4050"
     deploy:
       resources:

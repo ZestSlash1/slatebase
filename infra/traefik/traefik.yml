@@ -12,23 +12,12 @@ api:
   insecure: false
 
 entryPoints:
+  # Cloudflare Tunnel terminates TLS at the edge and forwards plain HTTP to
+  # this entrypoint (see infra/cloudflare-tunnel — every ingress rule targets
+  # http://traefik:80). Do NOT add an http->https redirect here: cloudflared
+  # never talks to a "websecure" entrypoint, so a redirect would just loop.
   web:
     address: ":80"
-    http:
-      redirections:
-        entryPoint:
-          to: websecure
-          scheme: https
-
-  websecure:
-    address: ":443"
-    http:
-      tls:
-        certResolver: letsencrypt
-        domains:
-          - main: "slatebase.dev"
-            sans:
-              - "*.slatebase.dev"
 
 providers:
   docker:
@@ -40,18 +29,6 @@ providers:
   file:
     filename: "/etc/traefik/dynamic_conf.yml"
     watch: true
-
-certificatesResolvers:
-  letsencrypt:
-    acme:
-      email: "ops@slatebase.dev"
-      storage: "/etc/traefik/acme/acme.json"
-      dnsChallenge:
-        provider: "cloudflare"
-        delayBeforeCheck: 30
-        resolvers:
-          - "1.1.1.1:53"
-          - "8.8.8.8:53"
 
 log:
   level: INFO

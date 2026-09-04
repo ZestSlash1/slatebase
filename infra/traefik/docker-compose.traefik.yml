@@ -18,15 +18,7 @@ services:
       - traefik-public
     ports:
       - "80:80"
-    env_file:
-      - path: ../../.env
-        required: false
-      - path: .env
-        required: false
     environment:
-      - CF_DNS_API_TOKEN=${CF_DNS_API_TOKEN:-}
-      - CLOUDFLARE_DNS_API_TOKEN=${CF_DNS_API_TOKEN:-}
-      - CLOUDFLARE_ZONE_API_TOKEN=${CF_DNS_API_TOKEN:-}
       - DOCKER_API_VERSION=1.45
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -34,11 +26,11 @@ services:
       - ./dynamic_conf.yml:/etc/traefik/dynamic_conf.yml:ro
       - traefik-acme:/etc/traefik/acme
     labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.traefik-dashboard.rule=Host(`traefik.slatebase.dev`)"
-      - "traefik.http.routers.traefik-dashboard.entrypoints=websecure"
-      - "traefik.http.routers.traefik-dashboard.tls.certresolver=letsencrypt"
-      - "traefik.http.routers.traefik-dashboard.service=api@internal"
+      - "traefik.enable=false"
+    # The Traefik dashboard/API is intentionally not exposed via a public
+    # router — it has no authentication configured, and api.insecure is off.
+    # To view it, use `docker exec` or an SSH tunnel to the container's
+    # internal port 8080 rather than a public hostname.
 
 volumes:
   traefik-acme:

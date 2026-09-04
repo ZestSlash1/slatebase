@@ -37,22 +37,22 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=traefik-public"
-      # HTTP Router (redirect to HTTPS)
-      - "traefik.http.routers.sb-${TENANT_SLUG}-http.rule=Host(`${TENANT_SLUG}.${ROOT_DOMAIN}`)"
-      - "traefik.http.routers.sb-${TENANT_SLUG}-http.entrypoints=web"
-      - "traefik.http.routers.sb-${TENANT_SLUG}-http.middlewares=redirect-to-https@file"
-      # HTTPS Router
-      - "traefik.http.routers.sb-${TENANT_SLUG}-https.rule=Host(`${TENANT_SLUG}.${ROOT_DOMAIN}`)"
-      - "traefik.http.routers.sb-${TENANT_SLUG}-https.entrypoints=websecure"
-      - "traefik.http.routers.sb-${TENANT_SLUG}-https.tls=true"
-      - "traefik.http.routers.sb-${TENANT_SLUG}-https.tls.certresolver=letsencrypt"
-      - "traefik.http.routers.sb-${TENANT_SLUG}-https.middlewares=secHeaders@file,rateLimit@file"
+      # Single router on the "web" entrypoint (:80). Cloudflare Tunnel already
+      # terminates TLS for the visitor at the edge and forwards plain HTTP to
+      # Traefik internally for every *.slatebase.dev hostname — there is no
+      # "websecure" entrypoint to redirect to (see infra/traefik/traefik.yml).
+      - "traefik.http.routers.sb-${TENANT_SLUG}.rule=Host(`${TENANT_SLUG}.${ROOT_DOMAIN}`)"
+      - "traefik.http.routers.sb-${TENANT_SLUG}.entrypoints=web"
+      - "traefik.http.routers.sb-${TENANT_SLUG}.middlewares=secHeaders@file,rateLimit@file"
       - "traefik.http.services.sb-${TENANT_SLUG}-svc.loadbalancer.server.port=80"
     environment:
       - _APP_ENV=production
       - _APP_LOCALE=en
       - _APP_OPTIONS_ABUSE=enabled
-      - _APP_OPTIONS_FORCE_HTTPS=enabled
+      # Appwrite sits behind Cloudflare Tunnel, which already terminates TLS
+      # at the edge and forwards plain HTTP internally — forcing HTTPS here
+      # would make Appwrite redirect its own internal http traffic and loop.
+      - _APP_OPTIONS_FORCE_HTTPS=disabled
       - _APP_OPENSSL_KEY_V1=${OPENSSL_SECRET}
       - _APP_DOMAIN=${TENANT_SLUG}.${ROOT_DOMAIN}
       - _APP_DOMAIN_TARGET=${ROOT_DOMAIN}
