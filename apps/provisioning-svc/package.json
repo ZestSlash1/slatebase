@@ -6,7 +6,7 @@
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --outfile=dist/index.js --external:dockerode --external:fastify --external:@fastify/* --external:stripe",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --outfile=dist/index.js --external:dockerode --external:fastify --external:@fastify/* --external:razorpay",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/provisioning.test.js"
@@ -18,7 +18,7 @@
     "dockerode": "^4.0.2",
     "fastify": "^5.2.1",
     "fastify-raw-body": "^6.0.1",
-    "stripe": "^22.6.1"
+    "razorpay": "^2.9.8"
   },
   "devDependencies": {
     "@slatebase/config": "*",

@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import fastifyRawBody from 'fastify-raw-body';
-import Stripe from 'stripe';
+import Razorpay from 'razorpay';
 import { db, PLAN_TIERS, PlanTier, CloudRegion } from '@slatebase/db';
 import { orchestrator } from './docker-driver';
 
@@ -11,7 +11,10 @@ const server = Fastify({
   },
 });
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || 'sk_dummy_placeholder');
+const razorpay = new Razorpay({
+  key_id: process.env.RAZORPAY_KEY_ID || 'rzp_test_dummy_placeholder',
+  key_secret: process.env.RAZORPAY_KEY_SECRET || 'dummy_placeholder',
+});
 
 async function bootstrap() {
   await server.register(cors, {
@@ -38,60 +41,62 @@ async function bootstrap() {
   });
 
   // --------------------------------------------------------------------------
-  // Stripe Webhook Endpoint (§3: signup -> Stripe webhook -> Docker spin-up)
+  // Razorpay Webhook Endpoint (§3: signup -> Razorpay webhook -> Docker spin-up)
   // --------------------------------------------------------------------------
   server.post<{
     Body: any;
   }>(
-    '/api/webhooks/stripe',
+    '/api/webhooks/razorpay',
     {
       config: {
         rawBody: true,
       },
     },
     async (request, reply) => {
-      const signature = request.headers['stripe-signature'];
+      const signature = request.headers['x-razorpay-signature'];
       if (!signature || typeof signature !== 'string') {
-        server.log.warn('[Stripe Webhook] Rejected: Missing or invalid stripe-signature header');
-        return reply.status(400).send({ error: 'Missing or invalid stripe-signature header' });
+        server.log.warn('[Razorpay Webhook] Rejected: Missing or invalid x-razorpay-signature header');
+        return reply.status(400).send({ error: 'Missing or invalid x-razorpay-signature header' });
       }
 
-      const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+      const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
       if (!webhookSecret) {
-        server.log.error('[Stripe Webhook] Rejected: STRIPE_WEBHOOK_SECRET is not configured in environment');
-        return reply.status(500).send({ error: 'Stripe webhook secret is not configured' });
+        server.log.error('[Razorpay Webhook] Rejected: RAZORPAY_WEBHOOK_SECRET is not configured in environment');
+        return reply.status(500).send({ error: 'Razorpay webhook secret is not configured' });
       }
 
-      let event: Stripe.Event;
-      try {
-        const rawBody = (request as any).rawBody;
-        if (!rawBody) {
-          return reply.status(400).send({ error: 'Missing raw request body for signature verification' });
-        }
-        event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
-      } catch (err: any) {
-        server.log.warn(`[Stripe Webhook] Signature verification failed: ${err.message}`);
-        return reply.status(400).send({ error: `Webhook signature verification failed: ${err.message}` });
+      const rawBody = (request as any).rawBody;
+      if (!rawBody) {
+        return reply.status(400).send({ error: 'Missing raw request body for signature verification' });
       }
 
-      console.log(`[Stripe Webhook] Verified event: ${event.type}`);
+      const isValid = Razorpay.validateWebhookSignature(rawBody, signature, webhookSecret);
+      if (!isValid) {
+        server.log.warn('[Razorpay Webhook] Signature verification failed');
+        return reply.status(400).send({ error: 'Webhook signature verification failed' });
+      }
 
-      if (event.type === 'checkout.session.completed') {
-        const session = event.data.object as Stripe.Checkout.Session;
-        const metadata = (session.metadata || {}) as Record<string, string>;
+      const event = JSON.parse(rawBody);
+      console.log(`[Razorpay Webhook] Verified event: ${event.event}`);
 
-        const name = metadata.tenantName || metadata.name || session.customer_details?.name || 'Production Backend';
-        const rawSlug = metadata.tenantSlug || metadata.slug || `tenant-${Math.random().toString(36).substring(2, 8)}`;
-        const plan: PlanTier = (metadata.plan as PlanTier) || 'builder';
-        const region: CloudRegion = (metadata.region as CloudRegion) || 'hetzner-fsn1';
-        const customerId = session.customer;
-        const subscriptionId = session.subscription;
+      // Fired once an order (one-time payment representing a plan purchase) is
+      // fully paid — the Razorpay analog of Stripe's checkout.session.completed.
+      if (event.event === 'order.paid') {
+        const order = event.payload?.order?.entity;
+        const payment = event.payload?.payment?.entity;
+        const notes = (order?.notes || {}) as Record<string, string>;
+
+        const name = notes.tenantName || notes.name || 'Production Backend';
+        const rawSlug = notes.tenantSlug || notes.slug || `tenant-${Math.random().toString(36).substring(2, 8)}`;
+        const plan: PlanTier = (notes.plan as PlanTier) || 'builder';
+        const region: CloudRegion = (notes.region as CloudRegion) || 'hetzner-fsn1';
+        const customerId = payment?.contact || payment?.email;
 
         const cleanSlug = rawSlug.toLowerCase().replace(/[^a-z0-9-]/g, '-');
         const existing = db.getTenantBySlug(cleanSlug);
 
         if (existing) {
-          console.log(`[Stripe Webhook] Tenant slug '${cleanSlug}' already exists. Skipping duplicate provisioning.`);
+          console.log(`[Razorpay Webhook] Tenant slug '${cleanSlug}' already exists. Skipping duplicate provisioning.`);
           return reply.status(200).send({ received: true, status: 'already_provisioned', tenantId: existing.id });
         }
 
@@ -111,10 +116,10 @@ async function bootstrap() {
           slug: cleanSlug,
           plan,
           region,
-          organizationId: metadata.organizationId || 'org_acme_01',
+          organizationId: notes.organizationId || 'org_acme_01',
         });
 
-        console.log(`[Stripe Webhook] Successfully provisioned stack for customer [${customerId}] -> tenant [${cleanSlug}] on ${plan} tier`);
+        console.log(`[Razorpay Webhook] Successfully provisioned stack for customer [${customerId}] -> tenant [${cleanSlug}] on ${plan} tier`);
 
         return reply.status(201).send({
           received: true,
@@ -126,9 +131,9 @@ async function bootstrap() {
         });
       }
 
-      if (event.type === 'customer.subscription.deleted') {
-        const subscription = event.data.object as Stripe.Subscription;
-        console.log(`[Stripe Webhook] Subscription canceled: ${subscription.id}`);
+      if (event.event === 'subscription.cancelled' || event.event === 'subscription.halted') {
+        const subscription = event.payload?.subscription?.entity;
+        console.log(`[Razorpay Webhook] Subscription canceled: ${subscription?.id}`);
         // Suspend tenant if mapped
         return reply.status(200).send({ received: true, status: 'subscription_canceled' });
       }
@@ -138,7 +143,7 @@ async function bootstrap() {
   );
 
   // --------------------------------------------------------------------------
-  // Simulate Stripe Checkout Session Initiation (§3)
+  // Razorpay Order Creation for Plan Checkout (§3)
   // --------------------------------------------------------------------------
   server.post<{
     Body: {
@@ -148,7 +153,7 @@ async function bootstrap() {
       region: CloudRegion;
       customerEmail?: string;
     };
-  }>('/api/billing/create-checkout-session', async (request, reply) => {
+  }>('/api/billing/create-order', async (request, reply) => {
     const { tenantName, tenantSlug, plan, region, customerEmail } = request.body;
 
     if (!tenantName || !tenantSlug || !plan) {
@@ -161,24 +166,34 @@ async function bootstrap() {
       return reply.status(400).send({ error: `Invalid plan tier: ${plan}` });
     }
 
-    // Generate simulated checkout session
-    const sessionId = `cs_test_${Math.random().toString(36).substring(2, 14)}`;
-    return reply.status(200).send({
-      sessionId,
-      checkoutUrl: `https://checkout.stripe.com/pay/${sessionId}`,
-      sessionData: {
-        id: sessionId,
-        customer_email: customerEmail || 'alex@slatebase.dev',
-        metadata: {
+    if (limits.priceMonthly === 0) {
+      return reply.status(400).send({ error: 'Starter plan does not require a Razorpay order' });
+    }
+
+    try {
+      const order = await razorpay.orders.create({
+        amount: Math.round(limits.priceMonthly * 100), // paise
+        currency: 'INR',
+        notes: {
           tenantName,
           tenantSlug: cleanSlug,
           plan,
           region: region || 'hetzner-fsn1',
         },
-        amount_total: limits.priceMonthly * 100,
-        currency: 'usd',
-      },
-    });
+      });
+
+      return reply.status(200).send({
+        orderId: order.id,
+        amount: order.amount,
+        currency: order.currency,
+        keyId: process.env.RAZORPAY_KEY_ID,
+        customerEmail: customerEmail || 'alex@slatebase.dev',
+        notes: order.notes,
+      });
+    } catch (err: any) {
+      server.log.error(`[Razorpay] Order creation failed: ${err.message}`);
+      return reply.status(502).send({ error: 'Failed to create Razorpay order' });
+    }
   });
 
   // --------------------------------------------------------------------------

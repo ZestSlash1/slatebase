@@ -31,7 +31,7 @@
 - **API layer:** tRPC for type-safe internal APIs between dashboard and control plane; REST/webhook layer for Appwrite orchestration calls
 - **Provisioning service:** Node.js (Fastify) microservice that talks to the Docker Engine API / Kubernetes API to spin up, suspend, resize, and tear down tenant stacks
 - **Queue/jobs:** BullMQ + Redis for provisioning jobs, backup jobs, usage-metering jobs
-- **Billing:** Stripe Billing (subscriptions, usage-based add-ons, metered overages)
+- **Billing:** Razorpay (subscriptions, one-time plan orders, webhook-driven provisioning)
 - **Control-plane database:** PostgreSQL (Neon or self-hosted) — stores tenant metadata, billing state, usage metrics; deliberately separate from customer-facing Appwrite instances
 - **Auth (for your dashboard, not tenant apps):** Appwrite itself, dogfooded — proves the product and saves a second auth system
 
@@ -79,7 +79,7 @@ Chosen model: **container-per-tenant on shared compute pools**, graduating heavy
                          └──┬──────────────────────┬─┘
                             │                      │
                  ┌──────────▼─────────┐  ┌─────────▼──────────┐
-                 │   Stripe Billing    │  │  Provisioning Svc   │
+                 │   Razorpay          │  │  Provisioning Svc   │
                  │  (subs + metering)  │  │ (Docker/K8s driver) │
                  └──────────────────────┘  └─────────┬──────────┘
                                                        │
@@ -95,7 +95,7 @@ Chosen model: **container-per-tenant on shared compute pools**, graduating heavy
 ```
 
 **Provisioning flow (signup → live backend in under 90 seconds):**
-1. Customer signs up on the marketing site → Stripe Checkout for plan selection
+1. Customer signs up on the marketing site → Razorpay order/checkout for plan selection
 2. Webhook fires → Provisioning Service pulls tenant config → deploys isolated Appwrite Docker Compose stack (or K8s namespace) with resource limits matched to plan tier
 3. Traefik dynamic config picks up new container labels → auto-issues TLS cert → subdomain live
 4. Dashboard polls provisioning status via WebSocket → shows animated "your backend is spinning up" progress state → redirects to live project dashboard on completion
@@ -130,7 +130,7 @@ Chosen model: **container-per-tenant on shared compute pools**, graduating heavy
 
 ## 5. Design System — "Premium, Enterprise-Grade, Kinetic"
 
-Goal: feel like Linear × Vercel × Stripe Dashboard — not a generic admin template.
+Goal: feel like Linear × Vercel × a modern billing dashboard — not a generic admin template.
 
 ### Visual language
 - **Palette:** Near-black canvas (`#0A0A0B`) for dashboard dark mode (default), warm off-white (`#FAFAF9`) for light mode; single confident accent color (deep indigo `#4F46E5` or a custom "slate teal" `#0EA5A0`) used sparingly for primary actions only
@@ -201,7 +201,7 @@ slatebase/
 1. **Week 1–2:** Self-host Appwrite, validate single-tenant provisioning by hand (manual Docker Compose), confirm resource footprint per tenant
 2. **Week 3–4:** Build provisioning service + automate spin-up/teardown
 3. **Week 5–7:** Dashboard UI — auth, project list, project detail, usage graphs (static data first, wire up real metrics after)
-4. **Week 8:** Stripe billing integration, plan tiers, metered overages
+4. **Week 8:** Razorpay billing integration, plan tiers, metered overages
 5. **Week 9:** Marketing site with full motion/animation pass
 6. **Week 10:** Closed beta with 5–10 real users, monitor resource isolation under real load
 7. **Week 11–12:** Legal checklist completion, public launch prep

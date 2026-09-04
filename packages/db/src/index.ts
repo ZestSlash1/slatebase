@@ -32,8 +32,8 @@ const INITIAL_ORGS: Organization[] = [
     slug: 'acme-ventures',
     ownerId: 'usr_owner_01',
     plan: 'builder',
-    stripeCustomerId: 'cus_R891048210',
-    stripeSubscriptionId: 'sub_1Q2W3E4R5T6Y',
+    razorpayCustomerId: 'cust_R891048210',
+    razorpaySubscriptionId: 'sub_R123456789',
     createdAt: '2026-08-01T10:05:00Z',
   },
 ];

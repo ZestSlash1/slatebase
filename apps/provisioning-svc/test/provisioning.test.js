@@ -54,78 +54,62 @@ describe('Slatebase Provisioning Service Core Logic', () => {
     assert.strictEqual(planLimits.maxConnections, 2000);
   });
 
-  test('parses Stripe checkout.session.completed webhook payload correctly', () => {
-    const mockStripeSession = {
-      id: 'cs_test_abc123',
-      customer: 'cus_xyz987',
-      subscription: 'sub_123456',
-      customer_details: {
-        name: 'Jane Doe',
-        email: 'jane@example.com',
-      },
-      metadata: {
-        tenantName: 'Jane Mobile API',
-        tenantSlug: 'jane-api',
-        plan: 'pro',
-        region: 'hetzner-fsn1',
+  test('parses Razorpay order.paid webhook payload correctly', () => {
+    const mockOrderPaidEvent = {
+      event: 'order.paid',
+      payload: {
+        order: {
+          entity: {
+            id: 'order_test_abc123',
+            notes: {
+              tenantName: 'Jane Mobile API',
+              tenantSlug: 'jane-api',
+              plan: 'pro',
+              region: 'hetzner-fsn1',
+            },
+          },
+        },
+        payment: {
+          entity: {
+            id: 'pay_test_xyz987',
+            contact: '+919876543210',
+          },
+        },
       },
     };
 
-    assert.strictEqual(mockStripeSession.metadata.tenantSlug, 'jane-api');
-    assert.strictEqual(mockStripeSession.metadata.plan, 'pro');
-    assert.strictEqual(mockStripeSession.customer, 'cus_xyz987');
-    assert.strictEqual(mockStripeSession.subscription, 'sub_123456');
+    const notes = mockOrderPaidEvent.payload.order.entity.notes;
+    assert.strictEqual(notes.tenantSlug, 'jane-api');
+    assert.strictEqual(notes.plan, 'pro');
+    assert.strictEqual(mockOrderPaidEvent.payload.payment.entity.id, 'pay_test_xyz987');
   });
 
-  test('validates Stripe webhook signature with stripe SDK', () => {
-    const Stripe = require('stripe');
-    const stripe = new Stripe('sk_test_mock_key');
-    const webhookSecret = 'whsec_test_secret_1234567890';
+  test('validates Razorpay webhook signature', () => {
+    const crypto = require('node:crypto');
+    const Razorpay = require('razorpay');
+    const webhookSecret = 'test_webhook_secret_1234567890';
     const payload = JSON.stringify({
-      id: 'evt_test_webhook_123',
-      type: 'checkout.session.completed',
-      data: {
-        object: {
-          id: 'cs_test_session_456',
-          metadata: {
-            tenantSlug: 'test-slug',
-            plan: 'builder',
+      event: 'order.paid',
+      payload: {
+        order: {
+          entity: {
+            id: 'order_test_session_456',
+            notes: { tenantSlug: 'test-slug', plan: 'builder' },
           },
         },
       },
     });
 
     // 1. Valid signature passes verification
-    const validHeader = stripe.webhooks.generateTestHeaderString({
-      payload,
-      secret: webhookSecret,
-    });
+    const validSignature = crypto.createHmac('sha256', webhookSecret).update(payload).digest('hex');
+    assert.strictEqual(Razorpay.validateWebhookSignature(payload, validSignature, webhookSecret), true);
 
-    const event = stripe.webhooks.constructEvent(payload, validHeader, webhookSecret);
-    assert.strictEqual(event.id, 'evt_test_webhook_123');
-    assert.strictEqual(event.type, 'checkout.session.completed');
-    assert.strictEqual(event.data.object.id, 'cs_test_session_456');
+    // 2. Forged signature fails verification
+    const forgedSignature = 'f'.repeat(64);
+    assert.strictEqual(Razorpay.validateWebhookSignature(payload, forgedSignature, webhookSecret), false);
 
-    // 2. Tampered signature throws signature verification error
-    const forgedHeader = validHeader.replace(/v1=[a-f0-9]+/, 'v1=forgedsignature000000000000000000000000000000000000000000000000');
-    assert.throws(
-      () => {
-        stripe.webhooks.constructEvent(payload, forgedHeader, webhookSecret);
-      },
-      (err) => {
-        return err.message.includes('No signatures found matching the expected signature for payload');
-      }
-    );
-
-    // 3. Tampered payload with original signature throws mismatch
+    // 3. Tampered payload with the original signature fails verification
     const tamperedPayload = payload.replace('builder', 'scale');
-    assert.throws(
-      () => {
-        stripe.webhooks.constructEvent(tamperedPayload, validHeader, webhookSecret);
-      },
-      (err) => {
-        return err.message.includes('No signatures found matching the expected signature for payload');
-      }
-    );
+    assert.strictEqual(Razorpay.validateWebhookSignature(tamperedPayload, validSignature, webhookSecret), false);
   });
 });

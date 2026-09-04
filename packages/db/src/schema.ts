@@ -77,8 +77,8 @@ export interface Organization {
   slug: string;
   ownerId: string;
   plan: PlanTier;
-  stripeCustomerId?: string;
-  stripeSubscriptionId?: string;
+  razorpayCustomerId?: string;
+  razorpaySubscriptionId?: string;
   createdAt: string;
 }
 
@@ -164,8 +164,8 @@ CREATE TABLE IF NOT EXISTS organizations (
   slug VARCHAR(128) UNIQUE NOT NULL,
   owner_id VARCHAR(64) REFERENCES users(id),
   plan VARCHAR(32) DEFAULT 'starter',
-  stripe_customer_id VARCHAR(255),
-  stripe_subscription_id VARCHAR(255),
+  razorpay_customer_id VARCHAR(255),
+  razorpay_subscription_id VARCHAR(255),
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
