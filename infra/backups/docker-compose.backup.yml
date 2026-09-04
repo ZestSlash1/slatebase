@@ -1,0 +1,26 @@
+# ==============================================================================
+# Automated Backup Cron Daemon for Slatebase
+# Runs nightly off-site snapshots to Backblaze B2 using Rclone + Docker API
+# ==============================================================================
+version: "3.8"
+
+services:
+  backup-daemon:
+    image: rclone/rclone:latest
+    container_name: slatebase-backup-cron
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./rclone.conf:/root/.config/rclone/rclone.conf:ro
+      - ./backup-to-b2.sh:/usr/local/bin/backup-to-b2.sh:ro
+      - /tmp/slatebase-backups:/tmp/slatebase-backups
+    entrypoint: >
+      /bin/sh -c "
+      echo '0 3 * * * /usr/local/bin/backup-to-b2.sh >> /var/log/backup.log 2>&1' > /etc/crontabs/root;
+      crond -f -l 2;
+      "
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "256M"

@@ -1,0 +1,11 @@
+# ==============================================================================
+# Rclone Configuration Template for Backblaze B2 Off-Site Storage
+# Place this at ~/.config/rclone/rclone.conf or mount into backup container
+# ==============================================================================
+
+[b2]
+type = b2
+account = YOUR_BACKBLAZE_B2_KEY_ID
+key = YOUR_BACKBLAZE_B2_APPLICATION_KEY
+endpoint = 
+hard_delete = false

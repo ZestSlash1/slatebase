@@ -1,0 +1,155 @@
+# ==============================================================================
+# Slatebase Kubernetes (k3s) Tenant Manifest Template
+# Namespace isolation with hard resource quotas for multi-tenant BaaS
+# ==============================================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-${TENANT_SLUG}
+  labels:
+    app.kubernetes.io/part-of: slatebase
+    slatebase.dev/tenant: "${TENANT_SLUG}"
+    slatebase.dev/plan: "${PLAN_TIER}"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  namespace: tenant-${TENANT_SLUG}
+spec:
+  hard:
+    requests.cpu: "${CPU_REQUEST}"
+    requests.memory: "${MEM_REQUEST}"
+    limits.cpu: "${CPU_LIMIT}"
+    limits.memory: "${MEM_LIMIT}"
+    pods: "10"
+    persistentvolumeclaims: "4"
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mariadb
+  namespace: tenant-${TENANT_SLUG}
+spec:
+  serviceName: mariadb
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mariadb
+  template:
+    metadata:
+      labels:
+        app: mariadb
+    spec:
+      containers:
+        - name: mariadb
+          image: mariadb:10.11
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tenant-secrets
+                  key: db-root-password
+            - name: MYSQL_DATABASE
+              value: appwrite
+            - name: MYSQL_USER
+              value: appwrite
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tenant-secrets
+                  key: db-password
+          ports:
+            - containerPort: 3306
+          resources:
+            limits:
+              cpu: "1000m"
+              memory: "1024Mi"
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+          volumeMounts:
+            - name: mariadb-storage
+              mountPath: /var/lib/mysql
+  volumeClaimTemplates:
+    - metadata:
+        name: mariadb-storage
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: ${STORAGE_LIMIT_GB}Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: appwrite-core
+  namespace: tenant-${TENANT_SLUG}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: appwrite-core
+  template:
+    metadata:
+      labels:
+        app: appwrite-core
+    spec:
+      containers:
+        - name: appwrite
+          image: appwrite/appwrite:1.6.0
+          env:
+            - name: _APP_ENV
+              value: production
+            - name: _APP_DOMAIN
+              value: "${TENANT_SLUG}.slatebase.dev"
+            - name: _APP_DB_HOST
+              value: "mariadb"
+            - name: _APP_DB_SCHEMA
+              value: "appwrite"
+            - name: _APP_DB_USER
+              value: "appwrite"
+            - name: _APP_DB_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: tenant-secrets
+                  key: db-password
+          ports:
+            - containerPort: 80
+          resources:
+            limits:
+              cpu: "${CPU_LIMIT}"
+              memory: "${MEM_LIMIT}"
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: appwrite-svc
+  namespace: tenant-${TENANT_SLUG}
+spec:
+  type: ClusterIP
+  ports:
+    - port: 80
+      targetPort: 80
+  selector:
+    app: appwrite-core
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: tenant-ingress
+  namespace: tenant-${TENANT_SLUG}
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`${TENANT_SLUG}.slatebase.dev`)
+      kind: Rule
+      services:
+        - name: appwrite-svc
+          port: 80
+  tls:
+    certResolver: letsencrypt

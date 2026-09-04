@@ -1,0 +1,64 @@
+# ==============================================================================
+# Self-Hosted MinIO S3-Compatible Object Storage for Slatebase
+# Local high-performance file storage with zero cloud egress charges
+# ==============================================================================
+version: "3.8"
+
+networks:
+  traefik-public:
+    external: true
+
+volumes:
+  minio-data:
+    name: slatebase-minio-data
+
+services:
+  minio:
+    image: minio/minio:latest
+    container_name: slatebase-minio
+    restart: unless-stopped
+    networks:
+      - traefik-public
+    volumes:
+      - minio-data:/data
+    environment:
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:-slatebaseadmin}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-SlatebaseSecretS3P@ss2026}
+      - MINIO_DOMAIN=s3.slatebase.dev
+      - MINIO_SERVER_URL=https://s3.slatebase.dev
+      - MINIO_BROWSER_REDIRECT_URL=https://s3-console.slatebase.dev
+    command: server /data --console-address ":9001"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik-public"
+      # MinIO S3 API Endpoint
+      - "traefik.http.routers.minio-api.rule=Host(`s3.slatebase.dev`)"
+      - "traefik.http.routers.minio-api.entrypoints=web"
+      - "traefik.http.services.minio-api.loadbalancer.server.port=9000"
+      # MinIO Web Console
+      - "traefik.http.routers.minio-console.rule=Host(`s3-console.slatebase.dev`)"
+      - "traefik.http.routers.minio-console.entrypoints=web"
+      - "traefik.http.services.minio-console.loadbalancer.server.port=9001"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "1024M"
+
+  # Bucket Auto-Initialization Helper
+  createbuckets:
+    image: minio/mc:latest
+    container_name: slatebase-minio-init
+    depends_on:
+      - minio
+    networks:
+      - traefik-public
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      /usr/bin/mc alias set myminio http://minio:9000 ${MINIO_ROOT_USER:-slatebaseadmin} ${MINIO_ROOT_PASSWORD:-SlatebaseSecretS3P@ss2026};
+      /usr/bin/mc mb myminio/slatebase-uploads --ignore-existing;
+      /usr/bin/mc mb myminio/slatebase-backups --ignore-existing;
+      /usr/bin/mc anonymous set download myminio/slatebase-uploads;
+      exit 0;
+      "

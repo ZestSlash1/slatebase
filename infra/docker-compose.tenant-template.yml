@@ -1,0 +1,160 @@
+# ==============================================================================
+# Slatebase Single-Tenant Appwrite Stack Template
+# Container-per-tenant on wholesale compute with Traefik routing & strict quotas
+# ==============================================================================
+version: "3.8"
+
+networks:
+  tenant-net:
+    name: slatebase-tenant-${TENANT_SLUG}
+    driver: bridge
+  traefik-public:
+    external: true
+
+volumes:
+  mariadb-data:
+    name: slatebase-${TENANT_SLUG}-mariadb
+  appwrite-uploads:
+    name: slatebase-${TENANT_SLUG}-uploads
+  appwrite-cache:
+    name: slatebase-${TENANT_SLUG}-cache
+  appwrite-config:
+    name: slatebase-${TENANT_SLUG}-config
+  redis-data:
+    name: slatebase-${TENANT_SLUG}-redis
+
+services:
+  # ----------------------------------------------------------------------------
+  # Traefik-routed Appwrite Core Engine
+  # ----------------------------------------------------------------------------
+  appwrite:
+    image: appwrite/appwrite:1.6.0
+    container_name: sb-tenant-${TENANT_SLUG}-appwrite
+    restart: unless-stopped
+    networks:
+      - tenant-net
+      - traefik-public
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik-public"
+      # HTTP Router (redirect to HTTPS)
+      - "traefik.http.routers.sb-${TENANT_SLUG}-http.rule=Host(`${TENANT_SLUG}.${ROOT_DOMAIN}`)"
+      - "traefik.http.routers.sb-${TENANT_SLUG}-http.entrypoints=web"
+      - "traefik.http.routers.sb-${TENANT_SLUG}-http.middlewares=redirect-to-https@file"
+      # HTTPS Router
+      - "traefik.http.routers.sb-${TENANT_SLUG}-https.rule=Host(`${TENANT_SLUG}.${ROOT_DOMAIN}`)"
+      - "traefik.http.routers.sb-${TENANT_SLUG}-https.entrypoints=websecure"
+      - "traefik.http.routers.sb-${TENANT_SLUG}-https.tls=true"
+      - "traefik.http.routers.sb-${TENANT_SLUG}-https.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.sb-${TENANT_SLUG}-https.middlewares=secHeaders@file,rateLimit@file"
+      - "traefik.http.services.sb-${TENANT_SLUG}-svc.loadbalancer.server.port=80"
+    environment:
+      - _APP_ENV=production
+      - _APP_LOCALE=en
+      - _APP_OPTIONS_ABUSE=enabled
+      - _APP_OPTIONS_FORCE_HTTPS=enabled
+      - _APP_OPENSSL_KEY_V1=${OPENSSL_SECRET}
+      - _APP_DOMAIN=${TENANT_SLUG}.${ROOT_DOMAIN}
+      - _APP_DOMAIN_TARGET=${ROOT_DOMAIN}
+      - _APP_REDIS_HOST=redis
+      - _APP_REDIS_PORT=6379
+      - _APP_DB_HOST=mariadb
+      - _APP_DB_PORT=3306
+      - _APP_DB_SCHEMA=appwrite
+      - _APP_DB_USER=appwrite
+      - _APP_DB_PASS=${DB_PASSWORD}
+      - _APP_STORAGE_LIMIT=${STORAGE_LIMIT_BYTES}
+      - _APP_FUNCTIONS_TIMEOUT=900
+      - _APP_EXECUTOR_HOST=http://executor/v1
+      - _APP_EXECUTOR_SECRET=${EXECUTOR_SECRET}
+      # Self-Hosted MinIO Object Storage (S3-compatible, zero egress costs)
+      - _APP_STORAGE_DEVICE=${STORAGE_DEVICE:-s3}
+      - _APP_STORAGE_S3_ACCESS_KEY=${MINIO_ACCESS_KEY:-slatebaseadmin}
+      - _APP_STORAGE_S3_SECRET=${MINIO_SECRET_KEY:-SlatebaseSecretS3P@ss2026}
+      - _APP_STORAGE_S3_REGION=${MINIO_REGION:-us-east-1}
+      - _APP_STORAGE_S3_BUCKET=${MINIO_BUCKET:-slatebase-uploads}
+      - _APP_STORAGE_S3_ENDPOINT=${MINIO_ENDPOINT:-http://slatebase-minio:9000}
+    volumes:
+      - appwrite-uploads:/storage/uploads:rw
+      - appwrite-cache:/storage/cache:rw
+      - appwrite-config:/storage/config:rw
+    deploy:
+      resources:
+        limits:
+          cpus: "${VCPU_LIMIT:-1.0}"
+          memory: "${RAM_LIMIT:-2048M}"
+        reservations:
+          cpus: "0.2"
+          memory: "256M"
+    depends_on:
+      - mariadb
+      - redis
+
+  # ----------------------------------------------------------------------------
+  # Dedicated Tenant MariaDB Database
+  # ----------------------------------------------------------------------------
+  mariadb:
+    image: mariadb:10.11
+    container_name: sb-tenant-${TENANT_SLUG}-mariadb
+    restart: unless-stopped
+    networks:
+      - tenant-net
+    volumes:
+      - mariadb-data:/var/lib/mysql:rw
+    environment:
+      - MYSQL_ROOT_PASSWORD=${DB_ROOT_PASSWORD}
+      - MYSQL_DATABASE=appwrite
+      - MYSQL_USER=appwrite
+      - MYSQL_PASSWORD=${DB_PASSWORD}
+    command: >
+      mysqld
+      --innodb-buffer-pool-size=${INNODB_BUFFER_POOL:-512M}
+      --innodb-log-file-size=128M
+      --max-connections=${MAX_CONNECTIONS:-500}
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+    deploy:
+      resources:
+        limits:
+          cpus: "${DB_VCPU_LIMIT:-1.0}"
+          memory: "${DB_RAM_LIMIT:-1024M}"
+
+  # ----------------------------------------------------------------------------
+  # Tenant Redis Cache & PubSub Broker
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:7.0-alpine
+    container_name: sb-tenant-${TENANT_SLUG}-redis
+    restart: unless-stopped
+    networks:
+      - tenant-net
+    command: redis-server --maxmemory ${REDIS_MAX_MEMORY:-256mb} --maxmemory-policy allkeys-lru --save ""
+    volumes:
+      - redis-data:/data:rw
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: "384M"
+
+  # ----------------------------------------------------------------------------
+  # Serverless Functions Runtime Executor
+  # ----------------------------------------------------------------------------
+  executor:
+    image: appwrite/executor:0.7.0
+    container_name: sb-tenant-${TENANT_SLUG}-executor
+    restart: unless-stopped
+    networks:
+      - tenant-net
+    environment:
+      - _APP_ENV=production
+      - _APP_EXECUTOR_SECRET=${EXECUTOR_SECRET}
+      - _APP_FUNCTIONS_RUNTIMES=node-22.0,python-3.12,deno-2.0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - appwrite-uploads:/storage/uploads:rw
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "1024M"

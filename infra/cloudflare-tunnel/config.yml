@@ -1,0 +1,39 @@
+# ==============================================================================
+# Cloudflare Tunnel Configuration File
+# Used if running tunnel via credential file instead of single TUNNEL_TOKEN
+# ==============================================================================
+tunnel: ${CLOUDFLARE_TUNNEL_ID}
+credentials-file: /etc/cloudflared/credentials.json
+
+ingress:
+  # 1. Main Slatebase Website & Dashboard Console
+  - hostname: slatebase.dev
+    service: http://traefik:80
+    originRequest:
+      noTLSVerify: true
+
+  - hostname: app.slatebase.dev
+    service: http://traefik:80
+    originRequest:
+      noTLSVerify: true
+
+  # 2. Wildcard Tenant Subdomains ({tenant}.slatebase.dev)
+  # Traefik inspects Host header and routes to tenant's Appwrite container
+  - hostname: "*.slatebase.dev"
+    service: http://traefik:80
+    originRequest:
+      noTLSVerify: true
+
+  # 3. Self-Hosted MinIO Object Storage S3 Endpoint & Web Console
+  - hostname: s3.slatebase.dev
+    service: http://minio:9000
+    originRequest:
+      noTLSVerify: true
+
+  - hostname: s3-console.slatebase.dev
+    service: http://minio:9001
+    originRequest:
+      noTLSVerify: true
+
+  # Catch-all fallback
+  - service: http_status:404

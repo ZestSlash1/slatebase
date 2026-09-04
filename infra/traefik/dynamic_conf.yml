@@ -1,0 +1,39 @@
+# ==============================================================================
+# Traefik Dynamic Middleware Configuration
+# ==============================================================================
+
+http:
+  middlewares:
+    redirect-to-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+
+    secHeaders:
+      headers:
+        sslRedirect: true
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        stsPreload: true
+        forceSTSHeader: true
+        frameDeny: false
+        customFrameOptionsValue: "SAMEORIGIN"
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "strict-origin-when-cross-origin"
+        customResponseHeaders:
+          X-Powered-By: "Slatebase-Edge/1.0"
+
+    rateLimit:
+      rateLimit:
+        average: 250
+        burst: 500
+        period: 1s
+
+    tenantCompress:
+      compress:
+        excludedContentTypes:
+          - "image/png"
+          - "image/jpeg"
+          - "image/webp"
+          - "video/mp4"

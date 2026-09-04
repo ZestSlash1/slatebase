@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="500" viewBox="0 0 1600 500" fill="none">
+  <title>Slatebase horizontal logo lockup</title>
+  <g transform="translate(70 75) scale(.35)" fill="#4F46E5">
+    <path d="M300 282c0-14 8-27 20-34l279-161c13-8 29-8 42 0l87 50c12 7 12 25 0 32L449 329c-13 8-29 8-42 0l-87-50c-12-7-20-20-20-34v37Z"/>
+    <path d="M300 414c0-14 8-27 20-34l126 73c13 8 29 8 42 0l240-139c12-7 28-7 40 0l87 50c12 7 12 25 0 32L574 558c-13 8-29 8-42 0L320 462c-12-7-20-20-20-34v-14Z"/>
+    <path d="M300 542c0-13 14-21 25-15l143 82c12 7 26 7 38 0l93-54c11-7 25 1 25 14v38c0 14-8 27-20 34l-88 51c-12 7-27 7-39 0l-157-90c-12-7-20-20-20-34v-26Z"/>
+  </g>
+  <text x="390" y="325" fill="#111827" font-family="Inter, Geist, Söhne, Arial, sans-serif" font-size="190" font-weight="650" letter-spacing="-8">Slatebase</text>
+</svg>

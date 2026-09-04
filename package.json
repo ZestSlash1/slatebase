@@ -1,0 +1,31 @@
+{
+  "name": "slatebase-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Slatebase — Premium multi-tenant BaaS platform control plane, provisioning service, and dashboard",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@slatebase/web",
+    "dev:all": "npm run dev --workspaces --if-present",
+    "dev:provisioning": "npm run dev --workspace=@slatebase/provisioning-svc",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "keywords": [
+    "baas",
+    "appwrite",
+    "multitenant",
+    "cloud",
+    "backend-as-a-service"
+  ],
+  "author": "Slatebase Team",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

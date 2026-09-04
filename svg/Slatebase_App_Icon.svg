@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <title>Slatebase app icon</title>
+  <rect width="1024" height="1024" rx="180" fill="#4F46E5"/>
+  <g fill="white" transform="translate(142 160)">
+    <path d="M0 122c0-14 8-27 20-34L299-73c13-8 29-8 42 0l87 50c12 7 12 25 0 32L149 169c-13 8-29 8-42 0L20 119c-12-7-20-20-20-34v37Z" transform="translate(0 0)"/>
+    <path d="M0 254c0-14 8-27 20-34l126 73c13 8 29 8 42 0l240-139c12-7 28-7 40 0l87 50c12 7 12 25 0 32L274 398c-13 8-29 8-42 0L20 302c-12-7-20-20-20-34v-14Z"/>
+    <path d="M0 382c0-13 14-21 25-15l143 82c12 7 26 7 38 0l93-54c11-7 25 1 25 14v38c0 14-8 27-20 34l-88 51c-12 7-27 7-39 0L20 442c-12-7-20-20-20-34v-26Z"/>
+  </g>
+</svg>
