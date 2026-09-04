@@ -13,3 +13,4 @@ rclone.conf
 **/rclone.conf
 acme.json
 **/acme.json
+.vercel
