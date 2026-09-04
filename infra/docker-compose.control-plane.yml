@@ -53,6 +53,7 @@ services:
       - RAZORPAY_KEY_ID=${RAZORPAY_KEY_ID:-}
       - RAZORPAY_KEY_SECRET=${RAZORPAY_KEY_SECRET:-}
       - RAZORPAY_WEBHOOK_SECRET=${RAZORPAY_WEBHOOK_SECRET:-}
+      - USD_TO_INR_RATE=${USD_TO_INR_RATE:-87}
     volumes:
       # Required so this service can provision/manage tenant containers on the host.
       - /var/run/docker.sock:/var/run/docker.sock

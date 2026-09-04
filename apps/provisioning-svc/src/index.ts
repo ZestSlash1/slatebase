@@ -171,14 +171,22 @@ async function bootstrap() {
     }
 
     try {
+      // PLAN_TIERS.priceMonthly is denominated in USD (the site displays USD
+      // prices) but Razorpay settles in INR, so convert at charge time. This
+      // rate is fixed, not live — revisit USD_TO_INR_RATE periodically so
+      // customers aren't over/undercharged as the actual rate drifts.
+      const usdToInrRate = Number(process.env.USD_TO_INR_RATE) || 87;
+      const amountInr = limits.priceMonthly * usdToInrRate;
+
       const order = await razorpay.orders.create({
-        amount: Math.round(limits.priceMonthly * 100), // paise
+        amount: Math.round(amountInr * 100), // paise
         currency: 'INR',
         notes: {
           tenantName,
           tenantSlug: cleanSlug,
           plan,
           region: region || 'hetzner-fsn1',
+          priceMonthlyUsd: String(limits.priceMonthly),
         },
       });
 
@@ -186,6 +194,8 @@ async function bootstrap() {
         orderId: order.id,
         amount: order.amount,
         currency: order.currency,
+        priceMonthlyUsd: limits.priceMonthly,
+        exchangeRateUsed: usdToInrRate,
         keyId: process.env.RAZORPAY_KEY_ID,
         customerEmail: customerEmail || 'alex@slatebase.dev',
         notes: order.notes,
