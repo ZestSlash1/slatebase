@@ -1,8 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, Copy, Terminal } from 'lucide-react';
-import { Tabs, TabsList, TabsTrigger } from '@slatebase/ui';
+import { Check, Copy } from 'lucide-react';
 
 export const CodePlayground: React.FC = () => {
   const [lang, setLang] = useState<'typescript' | 'python' | 'flutter' | 'curl'>('typescript');

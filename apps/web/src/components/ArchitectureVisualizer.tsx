@@ -1,17 +1,36 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Server, Shield, Network, Cpu, Database, Cloud, Zap, ArrowDown, HardDrive, Archive } from 'lucide-react';
+import { Server, Shield, Network, Cpu, Database, Cloud, ArrowDown, HardDrive, Archive } from 'lucide-react';
 import { Badge } from '@slatebase/ui';
+import { PLAN_TIERS } from '@slatebase/db';
 
 export const ArchitectureVisualizer: React.FC = () => {
   const [activeTier, setActiveTier] = useState<'starter' | 'builder' | 'pro'>('builder');
   const [selectedNode, setSelectedNode] = useState<string>('cloudflare');
 
   const tierSpecs = {
-    starter: { vcpu: '0.5 Shared', ram: '512 MB', conns: '50', storage: '1 GB', price: '$0 / mo' },
-    builder: { vcpu: '1.0 Dedicated', ram: '2 GB', conns: '500', storage: '10 GB', price: '$15 / mo' },
-    pro: { vcpu: '2.0 Dedicated', ram: '4 GB', conns: '2,000', storage: '50 GB', price: '$35 / mo' },
+    starter: {
+      vcpu: `${PLAN_TIERS.starter.vCpu} Shared`,
+      ram: `${PLAN_TIERS.starter.ramMb} MB`,
+      conns: `${PLAN_TIERS.starter.maxConnections}`,
+      storage: `${PLAN_TIERS.starter.storageGb} GB`,
+      price: `$${PLAN_TIERS.starter.priceMonthly} / mo`,
+    },
+    builder: {
+      vcpu: `${PLAN_TIERS.builder.vCpu.toFixed(1)} Dedicated`,
+      ram: `${Math.round(PLAN_TIERS.builder.ramMb / 1024)} GB`,
+      conns: `${PLAN_TIERS.builder.maxConnections}`,
+      storage: `${PLAN_TIERS.builder.storageGb} GB`,
+      price: `$${PLAN_TIERS.builder.priceMonthly} / mo`,
+    },
+    pro: {
+      vcpu: `${PLAN_TIERS.pro.vCpu.toFixed(1)} Dedicated`,
+      ram: `${Math.round(PLAN_TIERS.pro.ramMb / 1024)} GB`,
+      conns: `${PLAN_TIERS.pro.maxConnections.toLocaleString()}`,
+      storage: `${PLAN_TIERS.pro.storageGb} GB`,
+      price: `$${PLAN_TIERS.pro.priceMonthly} / mo`,
+    },
   };
 
   const nodeDetails: Record<string, { title: string; desc: string; metrics: string }> = {

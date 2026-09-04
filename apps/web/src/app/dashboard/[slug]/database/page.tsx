@@ -1,44 +1,49 @@
 'use client';
 
-import React, { useState, use } from 'react';
+import React, { useState, useEffect, use } from 'react';
 import {
-  Database,
   Plus,
   Search,
-  Filter,
   MoreVertical,
-  Edit2,
-  Trash2,
-  ExternalLink,
-  Code2,
-  Check
+  Code2
 } from 'lucide-react';
-import { db } from '@slatebase/db';
+import { db, Tenant } from '@slatebase/db';
 import {
   Button,
   Badge,
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
   Table,
   TableHeader,
   TableBody,
   TableRow,
   TableHead,
   TableCell,
-  Dialog,
-  Input
+  Dialog
 } from '@slatebase/ui';
 import { DashboardSidebar } from '../../../../components/DashboardSidebar';
 import { DashboardHeader } from '../../../../components/DashboardHeader';
+import { fetchTenantStatus, fetchTenants } from '../../../../lib/api';
 
 export default function DatabaseConsolePage({ params }: { params: Promise<{ slug: string }> }) {
   const unwrappedParams = use(params);
   const slug = unwrappedParams.slug;
-  const tenant = db.getTenantBySlug(slug) || db.getTenants()[0];
-  const allTenants = db.getTenants();
+  const [tenant, setTenant] = useState<Tenant>(() => db.getTenantBySlug(slug) || db.getTenants()[0]);
+  const [allTenants, setAllTenants] = useState<Tenant[]>(() => db.getTenants());
+
+  useEffect(() => {
+    async function loadData() {
+      try {
+        const [statusData, tenantsData] = await Promise.all([
+          fetchTenantStatus(slug).catch(() => null),
+          fetchTenants().catch(() => ({ tenants: db.getTenants(), isLiveBackend: false })),
+        ]);
+        if (statusData?.tenant) setTenant(statusData.tenant);
+        if (tenantsData?.tenants) setAllTenants(tenantsData.tenants);
+      } catch {
+        // Fallback
+      }
+    }
+    loadData();
+  }, [slug]);
 
   const [activeCollection, setActiveCollection] = useState('orders');
   const [searchQuery, setSearchQuery] = useState('');

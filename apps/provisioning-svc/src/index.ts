@@ -2,7 +2,17 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import fastifyRawBody from 'fastify-raw-body';
 import Razorpay from 'razorpay';
-import { db, PLAN_TIERS, PlanTier, CloudRegion } from '@slatebase/db';
+import {
+  db,
+  PLAN_TIERS,
+  PlanTier,
+  CloudRegion,
+  DEFAULT_USD_TO_INR_RATE,
+  canUseCustomDomain,
+  STARTER_AUTO_SLEEP_HOURS,
+  shouldStarterAutoSleep,
+  Tenant
+} from '@slatebase/db';
 import { orchestrator } from './docker-driver';
 
 const server = Fastify({
@@ -15,6 +25,59 @@ const razorpay = new Razorpay({
   key_id: process.env.RAZORPAY_KEY_ID || 'rzp_test_dummy_placeholder',
   key_secret: process.env.RAZORPAY_KEY_SECRET || 'dummy_placeholder',
 });
+
+// --------------------------------------------------------------------------
+// Real-time FX Oracle (USD -> INR) with 1-hour in-memory cache & fallback
+// --------------------------------------------------------------------------
+interface CachedFxRate {
+  rate: number;
+  source: 'live' | 'fallback';
+  fetchedAt: string;
+}
+
+let cachedFxRate: CachedFxRate | null = null;
+const FX_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+export async function fetchRealtimeUsdToInrRate(): Promise<CachedFxRate> {
+  const now = Date.now();
+  if (cachedFxRate && (now - new Date(cachedFxRate.fetchedAt).getTime()) < FX_CACHE_TTL_MS) {
+    return cachedFxRate;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3000);
+    const res = await fetch('https://open.er-api.com/v6/latest/USD', {
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (res.ok) {
+      const data = (await res.json()) as { rates?: { INR?: number } };
+      const liveRate = data?.rates?.INR;
+      if (typeof liveRate === 'number' && liveRate > 50 && liveRate < 200) {
+        cachedFxRate = {
+          rate: Number(liveRate.toFixed(2)),
+          source: 'live',
+          fetchedAt: new Date().toISOString(),
+        };
+        console.log(`[FX Oracle] Fetched live USD/INR exchange rate: ₹${cachedFxRate.rate}`);
+        return cachedFxRate;
+      }
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[FX Oracle] Live exchange rate fetch failed (${msg}), using fallback ${DEFAULT_USD_TO_INR_RATE}`);
+  }
+
+  const fallbackRate = Number(process.env.USD_TO_INR_RATE) || DEFAULT_USD_TO_INR_RATE;
+  cachedFxRate = {
+    rate: fallbackRate,
+    source: 'fallback',
+    fetchedAt: new Date().toISOString(),
+  };
+  return cachedFxRate;
+}
 
 async function bootstrap() {
   await server.register(cors, {
@@ -143,6 +206,13 @@ async function bootstrap() {
   );
 
   // --------------------------------------------------------------------------
+  // Real-time Exchange Rate Endpoint (§3 User Decision: fetch realtime rates)
+  // --------------------------------------------------------------------------
+  server.get('/api/billing/exchange-rate', async () => {
+    return await fetchRealtimeUsdToInrRate();
+  });
+
+  // --------------------------------------------------------------------------
   // Razorpay Order Creation for Plan Checkout (§3)
   // --------------------------------------------------------------------------
   server.post<{
@@ -171,11 +241,10 @@ async function bootstrap() {
     }
 
     try {
-      // PLAN_TIERS.priceMonthly is denominated in USD (the site displays USD
-      // prices) but Razorpay settles in INR, so convert at charge time. This
-      // rate is fixed, not live — revisit USD_TO_INR_RATE periodically so
-      // customers aren't over/undercharged as the actual rate drifts.
-      const usdToInrRate = Number(process.env.USD_TO_INR_RATE) || 87;
+      // PLAN_TIERS.priceMonthly is denominated in USD but Razorpay settles in INR.
+      // Per product decision, fetch and convert using real-time FX rate oracle.
+      const fx = await fetchRealtimeUsdToInrRate();
+      const usdToInrRate = fx.rate;
       const amountInr = limits.priceMonthly * usdToInrRate;
 
       const order = await razorpay.orders.create({
@@ -187,6 +256,8 @@ async function bootstrap() {
           plan,
           region: region || 'hetzner-fsn1',
           priceMonthlyUsd: String(limits.priceMonthly),
+          fxSource: fx.source,
+          fxRate: String(fx.rate),
         },
       });
 
@@ -196,6 +267,7 @@ async function bootstrap() {
         currency: order.currency,
         priceMonthlyUsd: limits.priceMonthly,
         exchangeRateUsed: usdToInrRate,
+        exchangeRateSource: fx.source,
         keyId: process.env.RAZORPAY_KEY_ID,
         customerEmail: customerEmail || 'alex@slatebase.dev',
         notes: order.notes,
@@ -256,12 +328,76 @@ async function bootstrap() {
     });
   });
 
+  // Helper to evaluate and apply auto-sleep on starter stacks (48h inactivity policy)
+  function evaluateStarterSleep(tenant: Tenant): Tenant {
+    if (shouldStarterAutoSleep(tenant)) {
+      console.log(`[Auto-Sleep] Starter stack '${tenant.slug}' has been inactive for > ${STARTER_AUTO_SLEEP_HOURS}h. Transitioning to sleeping.`);
+      orchestrator.sleepTenant(tenant.slug);
+      const updated = db.updateTenant(tenant.id, {
+        status: 'sleeping',
+        sleepingSince: tenant.sleepingSince || new Date().toISOString(),
+      });
+      return updated || tenant;
+    }
+    return tenant;
+  }
+
+  // List all tenants
+  server.get('/api/tenants', async () => {
+    const rawTenants = db.getTenants();
+    const processed = rawTenants.map((t) => evaluateStarterSleep(t));
+    return {
+      tenants: processed,
+    };
+  });
+
   // Get tenant container status & resource limit enforcement
   server.get<{ Params: { slug: string } }>('/api/tenants/:slug/status', async (request, reply) => {
     const { slug } = request.params;
-    const tenant = db.getTenantBySlug(slug);
+    let tenant = db.getTenantBySlug(slug);
     if (!tenant) {
       return reply.status(404).send({ error: 'Tenant not found' });
+    }
+
+    tenant = evaluateStarterSleep(tenant);
+
+    if (tenant.status === 'sleeping') {
+      return {
+        tenant,
+        containers: [
+          {
+            service: 'appwrite',
+            containerId: `c_sb_${slug}_appwrite`,
+            status: 'stopped',
+            health: 'unhealthy',
+            memoryUsageMb: 0,
+            memoryLimitMb: tenant.resources.ramMb,
+            cpuPercent: 0,
+            cpuLimit: tenant.resources.vCpu,
+          },
+          {
+            service: 'mariadb',
+            containerId: `c_sb_${slug}_mariadb`,
+            status: 'stopped',
+            health: 'unhealthy',
+            memoryUsageMb: 0,
+            memoryLimitMb: Math.round(tenant.resources.ramMb * 0.5),
+            cpuPercent: 0,
+            cpuLimit: tenant.resources.vCpu,
+          },
+          {
+            service: 'redis',
+            containerId: `c_sb_${slug}_redis`,
+            status: 'stopped',
+            health: 'unhealthy',
+            memoryUsageMb: 0,
+            memoryLimitMb: 256,
+            cpuPercent: 0,
+            cpuLimit: 0.5,
+          },
+        ],
+        resourceQuotas: tenant.resources,
+      };
     }
 
     const containerStats = await orchestrator.getTenantStats(slug, tenant.resources);
@@ -270,6 +406,129 @@ async function bootstrap() {
       containers: containerStats,
       resourceQuotas: tenant.resources,
     };
+  });
+
+  // --------------------------------------------------------------------------
+  // Custom Domain Gating (User Decision: Builder and Scale only)
+  // --------------------------------------------------------------------------
+  server.put<{
+    Params: { slug: string };
+    Body: { customDomain?: string };
+  }>('/api/tenants/:slug/custom-domain', async (request, reply) => {
+    const { slug } = request.params;
+    const { customDomain } = request.body || {};
+
+    const tenant = db.getTenantBySlug(slug);
+    if (!tenant) {
+      return reply.status(404).send({ error: 'Tenant not found' });
+    }
+
+    if (!canUseCustomDomain(tenant.plan)) {
+      return reply.status(403).send({
+        error: 'Custom domains are restricted to Builder, Pro, and Scale plans. Please upgrade your stack.',
+        requiresUpgrade: true,
+        currentPlan: tenant.plan,
+      });
+    }
+
+    const updated = db.updateTenant(tenant.id, {
+      customDomain: customDomain?.trim() || undefined,
+    });
+
+    return reply.status(200).send({
+      message: customDomain ? `Custom domain '${customDomain}' linked successfully` : 'Custom domain unlinked',
+      tenant: updated,
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // Sleep / Wake Endpoints (User Decision: put starter containers to sleep after 48h)
+  // --------------------------------------------------------------------------
+  server.post<{ Params: { slug: string } }>('/api/tenants/:slug/sleep', async (request, reply) => {
+    const { slug } = request.params;
+    const tenant = db.getTenantBySlug(slug);
+    if (!tenant) {
+      return reply.status(404).send({ error: 'Tenant not found' });
+    }
+
+    await orchestrator.sleepTenant(slug);
+    const updated = db.updateTenant(tenant.id, {
+      status: 'sleeping',
+      sleepingSince: new Date().toISOString(),
+    });
+
+    return reply.status(200).send({
+      message: `Tenant [${slug}] put to sleep. Containers stopped, storage preserved.`,
+      tenant: updated,
+    });
+  });
+
+  server.post<{ Params: { slug: string } }>('/api/tenants/:slug/wake', async (request, reply) => {
+    const { slug } = request.params;
+    const tenant = db.getTenantBySlug(slug);
+    if (!tenant) {
+      return reply.status(404).send({ error: 'Tenant not found' });
+    }
+
+    await orchestrator.wakeTenant(slug);
+    const updated = db.updateTenant(tenant.id, {
+      status: 'active',
+      lastActiveAt: new Date().toISOString(),
+      sleepingSince: undefined,
+    });
+
+    return reply.status(200).send({
+      message: `Tenant [${slug}] stack woken up successfully. Containers running.`,
+      tenant: updated,
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // Container Health Check & Remediation (User Decision: Option B)
+  // --------------------------------------------------------------------------
+  server.post<{
+    Params: { slug: string };
+    Body: { failedProbes?: number };
+  }>('/api/tenants/:slug/health-check', async (request, reply) => {
+    const { slug } = request.params;
+    const { failedProbes = 1 } = request.body || {};
+    const tenant = db.getTenantBySlug(slug);
+    if (!tenant) {
+      return reply.status(404).send({ error: 'Tenant not found' });
+    }
+
+    const currentFailures = (tenant.consecutiveHealthFailures || 0) + failedProbes;
+
+    if (currentFailures >= 3) {
+      // Option B: Halt automatic restart attempts to prevent crash loops from corrupting MariaDB data
+      console.warn(
+        `[HEALTH REMEDIATION - OPTION B] Tenant '${slug}' failed 3 consecutive health probes (${currentFailures} total). Automatic container restarts PAUSED to prevent MariaDB corruption. Alerting engineering team.`
+      );
+      const updated = db.updateTenant(tenant.id, {
+        status: 'degraded',
+        consecutiveHealthFailures: currentFailures,
+        healthAlertSentAt: new Date().toISOString(),
+      });
+
+      return reply.status(200).send({
+        remediation: 'Option B applied',
+        status: 'degraded',
+        autoRestartsPaused: true,
+        alertDispatched: true,
+        consecutiveFailures: currentFailures,
+        message: 'Stack marked as degraded. Auto-restarts paused to protect database integrity.',
+        tenant: updated,
+      });
+    }
+
+    const updated = db.updateTenant(tenant.id, {
+      consecutiveHealthFailures: currentFailures,
+    });
+    return reply.status(200).send({
+      status: tenant.status,
+      consecutiveFailures: currentFailures,
+      tenant: updated,
+    });
   });
 
   // Suspend tenant

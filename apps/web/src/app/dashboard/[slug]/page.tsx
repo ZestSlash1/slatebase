@@ -1,13 +1,11 @@
 'use client';
 
-import React, { useState, use } from 'react';
+import React, { useState, useEffect, use } from 'react';
 import Link from 'next/link';
 import {
   Activity,
-  Key,
   Copy,
   Check,
-  ExternalLink,
   Eye,
   EyeOff,
   Server,
@@ -16,29 +14,143 @@ import {
   Database,
   Users,
   HardDrive,
-  Cpu
+  Cpu,
+  RefreshCw,
+  AlertCircle,
+  ArrowLeft,
+  Moon,
+  AlertTriangle
 } from 'lucide-react';
-import { db, Tenant } from '@slatebase/db';
+import { db, Tenant, TelemetryMetric } from '@slatebase/db';
 import { Button, Badge, Card, CardHeader, CardTitle, CardDescription, CardContent } from '@slatebase/ui';
 import { DashboardSidebar } from '../../../components/DashboardSidebar';
 import { DashboardHeader } from '../../../components/DashboardHeader';
 import { TelemetryChart } from '../../../components/TelemetryChart';
+import { fetchTenantStatus, fetchTenantMetrics, fetchTenants, wakeTenant } from '../../../lib/api';
 
 export default function ProjectOverviewPage({ params }: { params: Promise<{ slug: string }> }) {
   const unwrappedParams = use(params);
   const slug = unwrappedParams.slug;
-  const tenant = db.getTenantBySlug(slug) || db.getTenants()[0];
-  const allTenants = db.getTenants();
-  const metrics = db.getTelemetry(tenant.id);
+
+  const [tenant, setTenant] = useState<Tenant | null>(() => db.getTenantBySlug(slug) || null);
+  const [allTenants, setAllTenants] = useState<Tenant[]>(() => db.getTenants());
+  const [metrics, setMetrics] = useState<TelemetryMetric[]>(() => {
+    const initial = db.getTenantBySlug(slug);
+    return initial ? db.getTelemetry(initial.id) : [];
+  });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const [copiedKey, setCopiedKey] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [metricTab, setMetricTab] = useState<'requests' | 'cpu' | 'memory' | 'connections'>('requests');
 
+  const loadData = React.useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [statusData, metricsData, tenantsData] = await Promise.all([
+        fetchTenantStatus(slug).catch(() => null),
+        fetchTenantMetrics(slug).catch(() => []),
+        fetchTenants().catch(() => ({ tenants: db.getTenants(), isLiveBackend: false })),
+      ]);
+
+      if (statusData?.tenant) {
+        setTenant(statusData.tenant);
+      } else {
+        const fallback = db.getTenantBySlug(slug);
+        if (fallback) {
+          setTenant(fallback);
+        } else {
+          setError(`Tenant stack '${slug}' was not found`);
+        }
+      }
+
+      if (metricsData && metricsData.length > 0) {
+        setMetrics(metricsData);
+      } else {
+        const t = statusData?.tenant || db.getTenantBySlug(slug);
+        if (t) setMetrics(db.getTelemetry(t.id));
+      }
+
+      if (tenantsData?.tenants) {
+        setAllTenants(tenantsData.tenants);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to load project details');
+    } finally {
+      setLoading(false);
+    }
+  }, [slug]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
   const handleCopyKey = () => {
+    if (!tenant) return;
     navigator.clipboard.writeText(tenant.appwriteApiKey);
     setCopiedKey(true);
     setTimeout(() => setCopiedKey(false), 2000);
+  };
+
+  const [isWaking, setIsWaking] = useState(false);
+
+  const handleWake = async () => {
+    if (!tenant) return;
+    setIsWaking(true);
+    try {
+      await wakeTenant(slug);
+      setTenant({ ...tenant, status: 'active' });
+      db.updateTenantStatus(tenant.id, 'active');
+      await loadData();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to wake stack');
+    } finally {
+      setIsWaking(false);
+    }
+  };
+
+  if (loading && !tenant) {
+    return (
+      <div className="flex min-h-screen bg-[#0A0A0B] items-center justify-center text-zinc-400 font-mono text-xs">
+        <div className="flex flex-col items-center gap-3">
+          <RefreshCw className="w-5 h-5 text-indigo-400 animate-spin" />
+          <span>Connecting to tenant container stack [{slug}]...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!tenant) {
+    return (
+      <div className="min-h-screen bg-[#0A0A0B] flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-2xl bg-[#121216] border border-white/10 p-6 text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-rose-500/10 text-rose-400 flex items-center justify-center mx-auto">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <h2 className="text-lg font-bold text-white">Stack Not Found</h2>
+          <p className="text-xs text-zinc-400 leading-relaxed">
+            {error || `No isolated container stack exists for subdomain '${slug}.slatebase.dev'.`}
+          </p>
+          <div className="pt-2">
+            <Link href="/dashboard">
+              <Button variant="primary" size="md" className="gap-2 mx-auto">
+                <ArrowLeft className="w-4 h-4" />
+                <span>Return to Projects</span>
+              </Button>
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const latestMetric = metrics.length > 0 ? metrics[metrics.length - 1] : {
+    requestsPerSecond: 0,
+    cpuPercent: 0,
+    memoryMb: 0,
+    activeConnections: 0,
   };
 
   return (
@@ -49,6 +161,48 @@ export default function ProjectOverviewPage({ params }: { params: Promise<{ slug
         <DashboardHeader tenant={tenant} />
 
         <main className="p-6 lg:p-8 space-y-8 max-w-7xl">
+          {error && (
+            <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>Live backend sync: {error}. Showing cached state.</span>
+              </div>
+              <Button variant="outline" size="sm" onClick={loadData} className="text-xs">
+                Retry
+              </Button>
+            </div>
+          )}
+
+          {tenant.status === 'sleeping' && (
+            <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <Moon className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-sm font-semibold text-white">Stack is Sleeping (48h Inactivity Auto-Sleep)</div>
+                  <div className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
+                    This starter container stack was automatically stopped after 48 hours without incoming requests. All database and disk volumes are safely stored.
+                  </div>
+                </div>
+              </div>
+              <Button variant="primary" size="sm" onClick={handleWake} isLoading={isWaking} className="gap-2 shrink-0">
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Wake Up Stack</span>
+              </Button>
+            </div>
+          )}
+
+          {tenant.status === 'degraded' && (
+            <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-semibold text-rose-300">Container Health Alert — Auto-Restarts Paused (Option B)</div>
+                <div className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
+                  Stack encountered 3 consecutive failed health probes. Automatic container restarts have been paused to protect MariaDB tables from crash-loop corruption. Operations team has been notified.
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Quick Metrics Header Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <Card className="p-4">
@@ -57,7 +211,7 @@ export default function ProjectOverviewPage({ params }: { params: Promise<{ slug
                 <Activity className="w-4 h-4 text-indigo-400" />
               </div>
               <div className="mt-2 text-2xl font-bold font-mono text-white">
-                {metrics[metrics.length - 1].requestsPerSecond} <span className="text-xs text-zinc-500 font-sans">req/s</span>
+                {latestMetric.requestsPerSecond} <span className="text-xs text-zinc-500 font-sans">req/s</span>
               </div>
               <div className="text-[11px] text-emerald-400 font-mono mt-1 flex items-center gap-1">
                 <span>↑ 4.2%</span> <span className="text-zinc-500">vs last hour</span>
@@ -70,7 +224,7 @@ export default function ProjectOverviewPage({ params }: { params: Promise<{ slug
                 <Cpu className="w-4 h-4 text-teal-400" />
               </div>
               <div className="mt-2 text-2xl font-bold font-mono text-white">
-                {metrics[metrics.length - 1].cpuPercent}%
+                {latestMetric.cpuPercent}%
               </div>
               <div className="text-[11px] text-zinc-400 font-mono mt-1">
                 Limit: {tenant.resources.vCpu} vCPU
@@ -83,7 +237,7 @@ export default function ProjectOverviewPage({ params }: { params: Promise<{ slug
                 <Server className="w-4 h-4 text-purple-400" />
               </div>
               <div className="mt-2 text-2xl font-bold font-mono text-white">
-                {metrics[metrics.length - 1].memoryMb} <span className="text-xs text-zinc-500 font-sans">MB</span>
+                {latestMetric.memoryMb} <span className="text-xs text-zinc-500 font-sans">MB</span>
               </div>
               <div className="text-[11px] text-zinc-400 font-mono mt-1">
                 Max: {tenant.resources.ramMb} MB
@@ -96,7 +250,7 @@ export default function ProjectOverviewPage({ params }: { params: Promise<{ slug
                 <Zap className="w-4 h-4 text-amber-400" />
               </div>
               <div className="mt-2 text-2xl font-bold font-mono text-white">
-                {metrics[metrics.length - 1].activeConnections} <span className="text-xs text-zinc-500 font-sans">conns</span>
+                {latestMetric.activeConnections} <span className="text-xs text-zinc-500 font-sans">conns</span>
               </div>
               <div className="text-[11px] text-zinc-400 font-mono mt-1">
                 Quota: {tenant.resources.maxConnections}

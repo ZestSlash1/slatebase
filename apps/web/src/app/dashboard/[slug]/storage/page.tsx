@@ -1,27 +1,16 @@
 'use client';
 
-import React, { useState, use } from 'react';
+import React, { useState, useEffect, use } from 'react';
 import {
-  HardDrive,
   UploadCloud,
   File,
-  FileImage,
-  FileArchive,
   Download,
-  Trash2,
-  Plus,
-  Search,
-  ExternalLink
+  Search
 } from 'lucide-react';
-import { db } from '@slatebase/db';
+import { db, Tenant } from '@slatebase/db';
 import {
   Button,
   Badge,
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
   Table,
   TableHeader,
   TableBody,
@@ -31,15 +20,32 @@ import {
 } from '@slatebase/ui';
 import { DashboardSidebar } from '../../../../components/DashboardSidebar';
 import { DashboardHeader } from '../../../../components/DashboardHeader';
+import { fetchTenantStatus, fetchTenants } from '../../../../lib/api';
 
 export default function StorageConsolePage({ params }: { params: Promise<{ slug: string }> }) {
   const unwrappedParams = use(params);
   const slug = unwrappedParams.slug;
-  const tenant = db.getTenantBySlug(slug) || db.getTenants()[0];
-  const allTenants = db.getTenants();
 
+  const [tenant, setTenant] = useState<Tenant>(() => db.getTenantBySlug(slug) || db.getTenants()[0]);
+  const [allTenants, setAllTenants] = useState<Tenant[]>(() => db.getTenants());
   const [activeBucket, setActiveBucket] = useState('assets');
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    async function loadData() {
+      try {
+        const [statusData, tenantsData] = await Promise.all([
+          fetchTenantStatus(slug).catch(() => null),
+          fetchTenants().catch(() => ({ tenants: db.getTenants(), isLiveBackend: false })),
+        ]);
+        if (statusData?.tenant) setTenant(statusData.tenant);
+        if (tenantsData?.tenants) setAllTenants(tenantsData.tenants);
+      } catch {
+        // Fallback to local db state
+      }
+    }
+    loadData();
+  }, [slug]);
 
   const buckets = [
     { id: 'assets', name: 'assets', filesCount: 340, totalSize: '1.2 GB', access: 'Public Read' },
@@ -65,6 +71,10 @@ export default function StorageConsolePage({ params }: { params: Promise<{ slug:
     };
     setFiles([newFile, ...files]);
   };
+
+  const filteredFiles = files
+    .filter((f) => f.bucket === activeBucket)
+    .filter((f) => !search || f.name.toLowerCase().includes(search.toLowerCase()));
 
   return (
     <div className="flex min-h-screen bg-[#0A0A0B]">
@@ -144,6 +154,23 @@ export default function StorageConsolePage({ params }: { params: Promise<{ slug:
                 </div>
               </div>
 
+              {/* Search Filter Bar */}
+              <div className="p-3 rounded-xl bg-[#121216] border border-white/[0.06] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 flex-1">
+                  <Search className="w-4 h-4 text-zinc-400" />
+                  <input
+                    type="text"
+                    placeholder={`Search files in bucket [${activeBucket}]...`}
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    className="w-full bg-transparent text-xs text-white placeholder:text-zinc-600 focus:outline-none"
+                  />
+                </div>
+                <span className="text-[11px] font-mono text-zinc-500">
+                  {filteredFiles.length} {filteredFiles.length === 1 ? 'file' : 'files'}
+                </span>
+              </div>
+
               {/* Table */}
               <Table>
                 <TableHeader>
@@ -157,9 +184,14 @@ export default function StorageConsolePage({ params }: { params: Promise<{ slug:
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {files
-                    .filter((f) => f.bucket === activeBucket)
-                    .map((file) => (
+                  {filteredFiles.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={6} className="text-center py-8 text-xs text-zinc-500">
+                        {search ? `No files matching "${search}" found in bucket [${activeBucket}].` : `No files stored in bucket [${activeBucket}].`}
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filteredFiles.map((file) => (
                       <TableRow key={file.id}>
                         <TableCell className="font-medium text-white flex items-center gap-2">
                           <File className="w-4 h-4 text-indigo-400" />
@@ -170,12 +202,13 @@ export default function StorageConsolePage({ params }: { params: Promise<{ slug:
                         <TableCell className="text-zinc-400 font-mono">{file.bucket}</TableCell>
                         <TableCell className="text-zinc-500">{file.uploaded}</TableCell>
                         <TableCell className="text-right">
-                          <button className="p-1 hover:text-white rounded hover:bg-white/5 transition-colors">
+                          <button className="p-1 hover:text-white rounded hover:bg-white/5 transition-colors" title="Download file">
                             <Download className="w-3.5 h-3.5 text-zinc-400" />
                           </button>
                         </TableCell>
                       </TableRow>
-                    ))}
+                    ))
+                  )}
                 </TableBody>
               </Table>
             </div>

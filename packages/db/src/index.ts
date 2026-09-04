@@ -9,9 +9,9 @@ import {
   PlanTier,
   CloudRegion,
   PLAN_TIERS
-} from './schema';
+} from './schema.js';
 
-export * from './schema';
+export * from './schema.js';
 
 // Initial Mock / Development Database State
 const INITIAL_USERS: User[] = [
@@ -176,6 +176,13 @@ export class SlatebaseControlDB {
     if (!tenant) return undefined;
     tenant.status = status;
     tenant.updatedAt = new Date().toISOString();
+    return tenant;
+  }
+
+  public updateTenant(id: string, updates: Partial<Tenant>): Tenant | undefined {
+    const tenant = this.getTenantById(id);
+    if (!tenant) return undefined;
+    Object.assign(tenant, updates, { updatedAt: new Date().toISOString() });
     return tenant;
   }
 

@@ -1,19 +1,12 @@
 'use client';
 
-import React, { useState, use } from 'react';
+import React, { useState, useEffect, use } from 'react';
 import {
-  Users,
   Plus,
   Search,
-  Shield,
-  Key,
-  Check,
-  Mail,
-  Lock,
-  UserCheck,
   MoreVertical
 } from 'lucide-react';
-import { db } from '@slatebase/db';
+import { db, Tenant } from '@slatebase/db';
 import {
   Button,
   Badge,
@@ -34,12 +27,29 @@ import {
 } from '@slatebase/ui';
 import { DashboardSidebar } from '../../../../components/DashboardSidebar';
 import { DashboardHeader } from '../../../../components/DashboardHeader';
+import { fetchTenantStatus, fetchTenants } from '../../../../lib/api';
 
 export default function AuthConsolePage({ params }: { params: Promise<{ slug: string }> }) {
   const unwrappedParams = use(params);
   const slug = unwrappedParams.slug;
-  const tenant = db.getTenantBySlug(slug) || db.getTenants()[0];
-  const allTenants = db.getTenants();
+  const [tenant, setTenant] = useState<Tenant>(() => db.getTenantBySlug(slug) || db.getTenants()[0]);
+  const [allTenants, setAllTenants] = useState<Tenant[]>(() => db.getTenants());
+
+  useEffect(() => {
+    async function loadData() {
+      try {
+        const [statusData, tenantsData] = await Promise.all([
+          fetchTenantStatus(slug).catch(() => null),
+          fetchTenants().catch(() => ({ tenants: db.getTenants(), isLiveBackend: false })),
+        ]);
+        if (statusData?.tenant) setTenant(statusData.tenant);
+        if (tenantsData?.tenants) setAllTenants(tenantsData.tenants);
+      } catch {
+        // Fallback
+      }
+    }
+    loadData();
+  }, [slug]);
 
   const [search, setSearch] = useState('');
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);

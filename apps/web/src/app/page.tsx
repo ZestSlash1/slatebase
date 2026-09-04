@@ -336,7 +336,7 @@ export default function MarketingPage() {
       </section>
 
       {/* Legal & Compliance Footer (Section 6) */}
-      <footer className="border-t border-white/[0.08] bg-[#08080A] py-12 text-xs text-zinc-500">
+      <footer id="compliance" className="border-t border-white/[0.08] bg-[#08080A] py-12 text-xs text-zinc-500 scroll-mt-6">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-indigo-400" />

@@ -10,6 +10,9 @@ export type TenantStatus =
   | 'provisioning'
   | 'active'
   | 'suspended'
+  | 'sleeping'
+  | 'waking'
+  | 'degraded'
   | 'failed'
   | 'terminated';
 
@@ -25,6 +28,36 @@ export interface PlanLimits {
   maxConnections: number;  // Max concurrent connections
   priceMonthly: number;    // USD monthly base price
   meteredStoragePerGb: number; // USD per GB overage
+}
+
+export const DEFAULT_USD_TO_INR_RATE = 87;
+
+export interface ExchangeRateResponse {
+  rate: number;
+  source: 'live' | 'fallback';
+  fetchedAt: string;
+}
+
+export function formatInrPrice(usdPrice: number, rate: number = DEFAULT_USD_TO_INR_RATE): string {
+  const inr = Math.round(usdPrice * rate);
+  return `₹${inr.toLocaleString('en-IN')}`;
+}
+
+export function canUseCustomDomain(plan: PlanTier): boolean {
+  return plan === 'builder' || plan === 'pro' || plan === 'scale';
+}
+
+export const STARTER_AUTO_SLEEP_HOURS = 48;
+
+export function shouldStarterAutoSleep(
+  tenant: Pick<Tenant, 'plan' | 'status' | 'lastActiveAt' | 'createdAt'>,
+  now: Date = new Date()
+): boolean {
+  if (tenant.plan !== 'starter' || tenant.status !== 'active') return false;
+  const lastActivity = new Date(tenant.lastActiveAt || tenant.createdAt).getTime();
+  if (isNaN(lastActivity)) return false;
+  const diffHours = (now.getTime() - lastActivity) / (1000 * 60 * 60);
+  return diffHours >= STARTER_AUTO_SLEEP_HOURS;
 }
 
 export const PLAN_TIERS: Record<PlanTier, PlanLimits> = {
@@ -98,6 +131,10 @@ export interface Tenant {
   containerNetwork: string;
   containerId?: string;
   resources: PlanLimits;
+  lastActiveAt?: string;
+  sleepingSince?: string;
+  consecutiveHealthFailures?: number;
+  healthAlertSentAt?: string;
   createdAt: string;
   updatedAt: string;
 }

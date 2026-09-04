@@ -2,33 +2,63 @@
 
 import React, { useState, useEffect, use } from 'react';
 import {
-  FileText,
   Search,
   RefreshCw,
   Download,
-  Filter,
   Trash2,
   Terminal,
-  CircleDot
+  AlertCircle
 } from 'lucide-react';
-import { db, TenantLog } from '@slatebase/db';
+import { db, Tenant, TenantLog } from '@slatebase/db';
 import { Button, Badge } from '@slatebase/ui';
 import { DashboardSidebar } from '../../../../components/DashboardSidebar';
 import { DashboardHeader } from '../../../../components/DashboardHeader';
+import { fetchTenantLogs, fetchTenantStatus, fetchTenants } from '../../../../lib/api';
 
 export default function LogsConsolePage({ params }: { params: Promise<{ slug: string }> }) {
   const unwrappedParams = use(params);
   const slug = unwrappedParams.slug;
-  const tenant = db.getTenantBySlug(slug) || db.getTenants()[0];
-  const allTenants = db.getTenants();
 
-  const [logs, setLogs] = useState<TenantLog[]>(db.getLogs(tenant.id));
+  const [tenant, setTenant] = useState<Tenant>(() => db.getTenantBySlug(slug) || db.getTenants()[0]);
+  const [allTenants, setAllTenants] = useState<Tenant[]>(() => db.getTenants());
+  const [logs, setLogs] = useState<TenantLog[]>(() => db.getLogs(tenant.id));
   const [levelFilter, setLevelFilter] = useState<'all' | 'info' | 'warn' | 'error'>('all');
   const [serviceFilter, setServiceFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
-  const [autoScroll, setAutoScroll] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Live incoming logs simulation
+  const loadLogs = React.useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [remoteLogs, statusData, tenantsData] = await Promise.all([
+        fetchTenantLogs(slug).catch(() => []),
+        fetchTenantStatus(slug).catch(() => null),
+        fetchTenants().catch(() => ({ tenants: db.getTenants(), isLiveBackend: false })),
+      ]);
+
+      if (remoteLogs && remoteLogs.length > 0) {
+        setLogs(remoteLogs);
+      }
+      if (statusData?.tenant) {
+        setTenant(statusData.tenant);
+      }
+      if (tenantsData?.tenants) {
+        setAllTenants(tenantsData.tenants);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to fetch logs from server');
+    } finally {
+      setLoading(false);
+    }
+  }, [slug]);
+
+  useEffect(() => {
+    loadLogs();
+  }, [loadLogs]);
+
+  // Live incoming logs simulation on top of initial loaded logs
   useEffect(() => {
     const interval = setInterval(() => {
       const services: Array<'appwrite' | 'mariadb' | 'redis' | 'executor' | 'traefik'> = [
@@ -91,6 +121,16 @@ export default function LogsConsolePage({ params }: { params: Promise<{ slug: st
                 variant="outline"
                 size="sm"
                 className="gap-1.5 text-xs"
+                onClick={loadLogs}
+                isLoading={loading}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5 text-xs"
                 onClick={() => setLogs([])}
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -114,6 +154,13 @@ export default function LogsConsolePage({ params }: { params: Promise<{ slug: st
               </Button>
             </div>
           </div>
+
+          {error && (
+            <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
 
           {/* Filters Bar */}
           <div className="p-3 rounded-xl bg-[#121216] border border-white/[0.08] flex flex-col md:flex-row md:items-center justify-between gap-4">

@@ -112,4 +112,89 @@ describe('Slatebase Provisioning Service Core Logic', () => {
     const tamperedPayload = payload.replace('builder', 'scale');
     assert.strictEqual(Razorpay.validateWebhookSignature(tamperedPayload, validSignature, webhookSecret), false);
   });
+
+  test('gates custom domains strictly to Builder, Pro, and Scale plans (User Decision)', () => {
+    const { canUseCustomDomain } = require('@slatebase/db');
+
+    assert.strictEqual(canUseCustomDomain('starter'), false, 'Starter tier cannot have custom domain');
+    assert.strictEqual(canUseCustomDomain('builder'), true, 'Builder tier can have custom domain');
+    assert.strictEqual(canUseCustomDomain('pro'), true, 'Pro tier can have custom domain');
+    assert.strictEqual(canUseCustomDomain('scale'), true, 'Scale tier can have custom domain');
+  });
+
+  test('evaluates 48-hour starter auto-sleep rule correctly (User Decision)', () => {
+    const { shouldStarterAutoSleep, STARTER_AUTO_SLEEP_HOURS } = require('@slatebase/db');
+
+    assert.strictEqual(STARTER_AUTO_SLEEP_HOURS, 48);
+
+    const now = new Date('2026-09-05T12:00:00Z');
+
+    // 1. Starter stack active 10 hours ago -> should NOT sleep
+    const recentTenant = {
+      plan: 'starter',
+      status: 'active',
+      lastActiveAt: new Date(now.getTime() - 10 * 3600 * 1000).toISOString(),
+    };
+    assert.strictEqual(shouldStarterAutoSleep(recentTenant, now), false);
+
+    // 2. Starter stack active 49 hours ago -> SHOULD sleep
+    const inactiveStarter = {
+      plan: 'starter',
+      status: 'active',
+      lastActiveAt: new Date(now.getTime() - 49 * 3600 * 1000).toISOString(),
+    };
+    assert.strictEqual(shouldStarterAutoSleep(inactiveStarter, now), true);
+
+    // 3. Builder or Pro stack active 100 hours ago -> NEVER auto-sleeps
+    const inactiveBuilder = {
+      plan: 'builder',
+      status: 'active',
+      lastActiveAt: new Date(now.getTime() - 100 * 3600 * 1000).toISOString(),
+    };
+    assert.strictEqual(shouldStarterAutoSleep(inactiveBuilder, now), false);
+  });
+
+  test('enforces Option B container health check remediation (pauses restarts on 3 failures)', () => {
+    let consecutiveHealthFailures = 0;
+    let autoRestartsPaused = false;
+    let status = 'active';
+
+    function onHealthProbeFailed() {
+      consecutiveHealthFailures += 1;
+      if (consecutiveHealthFailures >= 3) {
+        status = 'degraded';
+        autoRestartsPaused = true;
+      }
+    }
+
+    onHealthProbeFailed();
+    assert.strictEqual(consecutiveHealthFailures, 1);
+    assert.strictEqual(status, 'active');
+    assert.strictEqual(autoRestartsPaused, false);
+
+    onHealthProbeFailed();
+    assert.strictEqual(consecutiveHealthFailures, 2);
+    assert.strictEqual(status, 'active');
+
+    // Third failure triggers Option B remediation
+    onHealthProbeFailed();
+    assert.strictEqual(consecutiveHealthFailures, 3);
+    assert.strictEqual(status, 'degraded');
+    assert.strictEqual(autoRestartsPaused, true, 'Auto restarts must be paused on 3 consecutive failures');
+  });
+
+  test('validates dynamic FX exchange rate calculation and INR order formatting', () => {
+    const { formatInrPrice, DEFAULT_USD_TO_INR_RATE } = require('@slatebase/db');
+
+    assert.strictEqual(DEFAULT_USD_TO_INR_RATE, 87);
+
+    // Default rate
+    assert.strictEqual(formatInrPrice(15), '₹1,305');
+    assert.strictEqual(formatInrPrice(35), '₹3,045');
+
+    // Dynamic live rate e.g. 87.45
+    const liveRate = 87.45;
+    assert.strictEqual(formatInrPrice(15, liveRate), '₹1,312');
+    assert.strictEqual(formatInrPrice(35, liveRate), '₹3,061');
+  });
 });

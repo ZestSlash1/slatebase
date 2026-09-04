@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Layers, ArrowRight, Terminal } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { Button } from '@slatebase/ui';
 
 export const Navbar: React.FC = () => {
@@ -32,9 +32,9 @@ export const Navbar: React.FC = () => {
 
         {/* Navigation Links */}
         <nav className="hidden md:flex items-center gap-8 text-sm text-zinc-400 font-medium">
-          <a href="#features" className="hover:text-zinc-100 transition-colors">Features</a>
-          <a href="#architecture" className="hover:text-zinc-100 transition-colors">Architecture</a>
-          <a href="#pricing" className="hover:text-zinc-100 transition-colors">Pricing</a>
+          <Link href="/#features" className="hover:text-zinc-100 transition-colors">Features</Link>
+          <Link href="/#architecture" className="hover:text-zinc-100 transition-colors">Architecture</Link>
+          <Link href="/#pricing" className="hover:text-zinc-100 transition-colors">Pricing</Link>
           <Link href="/status" className="hover:text-zinc-100 transition-colors">Status</Link>
           <a href="https://appwrite.io/docs" target="_blank" rel="noreferrer" className="hover:text-zinc-100 transition-colors">Docs</a>
         </nav>

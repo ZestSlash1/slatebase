@@ -215,6 +215,54 @@ export class DockerOrchestrator {
   }
 
   /**
+   * Puts tenant stack to sleep (stops containers while preserving data volumes)
+   */
+  public async sleepTenant(tenantSlug: string): Promise<boolean> {
+    console.log(`[Orchestrator] Putting tenant stack [${tenantSlug}] to sleep due to 48h inactivity policy`);
+    if (this.isDockerAvailable) {
+      try {
+        const containers = await this.docker.listContainers({ all: true });
+        for (const c of containers) {
+          if (c.Names.some((n) => n.includes(`sb-tenant-${tenantSlug}`))) {
+            const container = this.docker.getContainer(c.Id);
+            if (c.State === 'running') {
+              await container.stop();
+              console.log(`[Orchestrator] Stopped container ${c.Id} for sleep`);
+            }
+          }
+        }
+      } catch (err: any) {
+        console.warn(`[Orchestrator] Sleep container notice: ${err.message}`);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Wakes tenant stack from sleep (starts stopped containers)
+   */
+  public async wakeTenant(tenantSlug: string): Promise<boolean> {
+    console.log(`[Orchestrator] Waking tenant stack [${tenantSlug}] from sleep`);
+    if (this.isDockerAvailable) {
+      try {
+        const containers = await this.docker.listContainers({ all: true });
+        for (const c of containers) {
+          if (c.Names.some((n) => n.includes(`sb-tenant-${tenantSlug}`))) {
+            const container = this.docker.getContainer(c.Id);
+            if (c.State !== 'running') {
+              await container.start();
+              console.log(`[Orchestrator] Started container ${c.Id} from sleep`);
+            }
+          }
+        }
+      } catch (err: any) {
+        console.warn(`[Orchestrator] Wake container notice: ${err.message}`);
+      }
+    }
+    return true;
+  }
+
+  /**
    * Tears down tenant stack and volumes
    */
   public async teardownTenant(tenantSlug: string): Promise<boolean> {

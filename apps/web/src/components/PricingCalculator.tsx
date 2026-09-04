@@ -1,27 +1,44 @@
 'use client';
 
-import React, { useState } from 'react';
-import { DollarSign, Check, TrendingDown, ArrowRight, ShieldCheck } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { TrendingDown, ArrowRight, ShieldCheck } from 'lucide-react';
 import { Button, Badge } from '@slatebase/ui';
+import { PLAN_TIERS, DEFAULT_USD_TO_INR_RATE, formatInrPrice } from '@slatebase/db';
+import { fetchExchangeRate } from '../lib/api';
 import Link from 'next/link';
 
 export const PricingCalculator: React.FC = () => {
   const [storageGb, setStorageGb] = useState<number>(25);
   const [activeUsers, setActiveUsers] = useState<number>(50); // in thousands
   const [connections, setConnections] = useState<number>(1000);
+  const [fxRate, setFxRate] = useState<number>(DEFAULT_USD_TO_INR_RATE);
 
-  // Slatebase plan calculation (based on Hetzner wholesale rates)
+  useEffect(() => {
+    fetchExchangeRate()
+      .then((res) => {
+        if (res?.rate) setFxRate(res.rate);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Slatebase plan calculation (derived from PLAN_TIERS single source of truth)
   const calculateSlatebase = () => {
-    if (storageGb <= 1 && activeUsers <= 5 && connections <= 50) {
-      return 0; // Free Starter
+    if (storageGb <= PLAN_TIERS.starter.storageGb && activeUsers <= 5 && connections <= PLAN_TIERS.starter.maxConnections) {
+      return PLAN_TIERS.starter.priceMonthly;
     }
-    if (storageGb <= 15 && activeUsers <= 50 && connections <= 500) {
-      return 15; // Builder
+    if (storageGb <= PLAN_TIERS.builder.storageGb && activeUsers <= 50 && connections <= PLAN_TIERS.builder.maxConnections) {
+      return PLAN_TIERS.builder.priceMonthly;
     }
-    // Pro Tier ($35/mo) + overage
-    const basePro = 35;
-    const storageOverage = Math.max(0, storageGb - 50) * 0.08;
-    return Math.round(basePro + storageOverage);
+    if (storageGb <= PLAN_TIERS.pro.storageGb && activeUsers <= 150 && connections <= PLAN_TIERS.pro.maxConnections) {
+      return PLAN_TIERS.pro.priceMonthly;
+    }
+    // Scale Tier or overage
+    if (storageGb > PLAN_TIERS.scale.storageGb || connections > PLAN_TIERS.pro.maxConnections) {
+      const storageOverage = Math.max(0, storageGb - PLAN_TIERS.scale.storageGb) * PLAN_TIERS.scale.meteredStoragePerGb;
+      return Math.round(PLAN_TIERS.scale.priceMonthly + storageOverage);
+    }
+    const storageOverage = Math.max(0, storageGb - PLAN_TIERS.pro.storageGb) * PLAN_TIERS.pro.meteredStoragePerGb;
+    return Math.round(PLAN_TIERS.pro.priceMonthly + storageOverage);
   };
 
   // Hyperscaler list prices (AWS/Firebase/Supabase benchmarks)
@@ -149,6 +166,11 @@ export const PricingCalculator: React.FC = () => {
               <div className="text-right">
                 <span className="text-3xl font-bold text-white font-mono">${slatebaseCost}</span>
                 <span className="text-xs text-zinc-400">/mo</span>
+                {slatebaseCost > 0 && (
+                  <div className="text-[10px] text-zinc-400 font-mono mt-0.5">
+                    ~ {formatInrPrice(slatebaseCost, fxRate)}/mo
+                  </div>
+                )}
               </div>
             </div>
 

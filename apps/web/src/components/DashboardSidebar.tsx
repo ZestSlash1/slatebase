@@ -12,10 +12,7 @@ import {
   FileText,
   Settings,
   Plus,
-  ChevronDown,
-  Server,
-  ExternalLink,
-  Zap
+  ChevronDown
 } from 'lucide-react';
 import { Tenant } from '@slatebase/db';
 import { Badge } from '@slatebase/ui';

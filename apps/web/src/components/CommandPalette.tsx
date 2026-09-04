@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import {
   Search,
   Database,
@@ -16,10 +16,15 @@ import {
   Layers
 } from 'lucide-react';
 
-export const CommandPalette: React.FC<{ currentSlug?: string }> = ({ currentSlug = 'acme-api' }) => {
+export const CommandPalette: React.FC<{ currentSlug?: string }> = ({ currentSlug: propSlug }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const router = useRouter();
+  const pathname = usePathname();
+
+  const pathParts = pathname?.split('/') || [];
+  const extractedSlug = pathParts[1] === 'dashboard' && pathParts[2] && pathParts[2] !== 'new' ? pathParts[2] : undefined;
+  const currentSlug = propSlug || extractedSlug || 'acme-api';
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

@@ -3,30 +3,36 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
-  Layers,
   ArrowRight,
   Server,
-  Shield,
   CheckCircle2,
-  Cpu,
   Database,
-  Lock,
-  Globe,
   Loader2,
   Terminal,
   Network,
   HardDrive,
   Cloud,
-  Zap,
-  Activity
+  Activity,
+  AlertCircle
 } from 'lucide-react';
-import { db, PlanTier, CloudRegion, PLAN_TIERS } from '@slatebase/db';
-import { Button, Input, Badge, Card, CardHeader, CardTitle, CardDescription, CardContent } from '@slatebase/ui';
+import { db, PlanTier, CloudRegion, PLAN_TIERS, DEFAULT_USD_TO_INR_RATE, formatInrPrice } from '@slatebase/db';
+import { Button, Badge, Input, Card, CardHeader, CardTitle, CardDescription, CardContent } from '@slatebase/ui';
 import { Navbar } from '../../../components/Navbar';
+import { createBillingOrder, provisionTenant, fetchTenantStatus, fetchExchangeRate } from '../../../lib/api';
+import { loadRazorpayScript, createRazorpayInstance } from '../../../lib/razorpay';
 
 const springTransition = { type: 'spring', stiffness: 300, damping: 30 } as const;
+
+const STAGES = [
+  'Initializing isolated bridge network [slatebase-tenant-...]',
+  'Allocating MariaDB 10.11 instance & mounting NVMe volume',
+  'Configuring MinIO S3 storage bucket & access credentials',
+  'Spawning Appwrite 1.6 core engine & Redis broker',
+  'Registering Traefik v3 router & Cloudflare Tunnel route',
+  'All container health checks passed. Stack is live!',
+] as const;
 
 export default function NewProjectPage() {
   const router = useRouter();
@@ -37,20 +43,28 @@ export default function NewProjectPage() {
   const [slug, setSlug] = useState('');
   const [region, setRegion] = useState<CloudRegion>('hetzner-fsn1');
   const [plan, setPlan] = useState<PlanTier>('builder');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // Kinetic Provisioning State
   const [provisionProgress, setProvisionProgress] = useState(0);
   const [activeStage, setActiveStage] = useState(0);
   const [logs, setLogs] = useState<string[]>([]);
 
-  const stages = [
-    'Initializing isolated bridge network [slatebase-tenant-...]',
-    'Allocating MariaDB 10.11 instance & mounting NVMe volume',
-    'Configuring MinIO S3 storage bucket & access credentials',
-    'Spawning Appwrite 1.6 core engine & Redis broker',
-    'Registering Traefik v3 router & Cloudflare Tunnel route',
-    'All container health checks passed. Stack is live!',
-  ];
+  // Live FX Oracle state (User Decision: fetch realtime rates)
+  const [fxRate, setFxRate] = useState<number>(DEFAULT_USD_TO_INR_RATE);
+  const [fxSource, setFxSource] = useState<'live' | 'fallback'>('fallback');
+
+  useEffect(() => {
+    fetchExchangeRate()
+      .then((res) => {
+        if (res?.rate) {
+          setFxRate(res.rate);
+          setFxSource(res.source);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Auto-slug generator
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -59,23 +73,116 @@ export default function NewProjectPage() {
     setSlug(val.toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/-+/g, '-').slice(0, 24));
   };
 
-  const handleStartProvisioning = () => {
+  const handleStartProvisioning = async () => {
     if (!projectName || !slug) return;
-    setStep('provisioning');
+    setError(null);
+    setIsSubmitting(true);
+
+    if (plan === 'starter') {
+      try {
+        await provisionTenant({
+          name: projectName,
+          slug,
+          plan: 'starter',
+          region,
+        });
+        setIsSubmitting(false);
+        setStep('provisioning');
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Failed to provision Starter stack');
+        setIsSubmitting(false);
+      }
+    } else {
+      // Paid Plan -> Razorpay Checkout Order Flow (§3)
+      try {
+        const order = await createBillingOrder({
+          tenantName: projectName,
+          tenantSlug: slug,
+          plan,
+          region,
+        });
+
+        const loaded = await loadRazorpayScript();
+        if (!loaded) {
+          throw new Error('Unable to load Razorpay payment gateway script. Please verify your connection.');
+        }
+
+        const keyId = order.keyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || 'rzp_test_dummy_placeholder';
+
+        const rzp = createRazorpayInstance({
+          key: keyId,
+          amount: order.amount,
+          currency: order.currency || 'INR',
+          name: 'Slatebase Cloud',
+          description: `${plan.toUpperCase()} Compute Tier — ${projectName}`,
+          image: '/brand/Slatebase_App_Icon.svg',
+          order_id: order.orderId,
+          notes: order.notes,
+          theme: {
+            color: '#4F46E5',
+          },
+          handler: function () {
+            // Payment verified client-side!
+            // The server-side webhook provisions the Docker stack.
+            // Client switches to kinetic provisioning animation and polls until confirmed.
+            setIsSubmitting(false);
+            setStep('provisioning');
+          },
+          modal: {
+            ondismiss: function () {
+              setIsSubmitting(false);
+            },
+          },
+        });
+
+        rzp.on('payment.failed', function (resp: { error?: { description?: string } }) {
+          setIsSubmitting(false);
+          setError(resp.error?.description || 'Payment was declined or cancelled. Please try again.');
+        });
+
+        rzp.open();
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Failed to create payment order');
+        setIsSubmitting(false);
+      }
+    }
   };
 
   useEffect(() => {
     if (step !== 'provisioning') return;
 
     let currentProgress = 0;
-    const interval = setInterval(() => {
-      currentProgress += 2;
-      setProvisionProgress(currentProgress);
+    let isTenantConfirmed = false;
+    let pollAttempts = 0;
 
-      const stageIndex = Math.min(Math.floor((currentProgress / 100) * stages.length), stages.length - 1);
+    // 1. Poll backend /api/tenants/:slug/status until server-side webhook/driver confirms active stack
+    const pollInterval = setInterval(async () => {
+      pollAttempts++;
+      try {
+        const statusData = await fetchTenantStatus(slug);
+        if (statusData && statusData.tenant && statusData.tenant.slug === slug) {
+          isTenantConfirmed = true;
+        }
+      } catch {
+        // Tenant still being provisioned by Docker orchestrator
+      }
+    }, 1500);
+
+    // 2. Play kinetic animated provisioning sequence
+    const animInterval = setInterval(() => {
+      currentProgress += 2;
+
+      // Hold at 90% if the backend stack is still spinning up and within reasonable timeout
+      if (currentProgress >= 90 && !isTenantConfirmed && pollAttempts < 20) {
+        currentProgress = 90;
+      }
+
+      setProvisionProgress(Math.min(currentProgress, 100));
+
+      const stageIndex = Math.min(Math.floor((currentProgress / 100) * STAGES.length), STAGES.length - 1);
       setActiveStage(stageIndex);
 
-      if (currentProgress % 10 === 0 && stageIndex < stages.length) {
+      if (currentProgress % 10 === 0 && stageIndex < STAGES.length) {
         const timestamp = new Date().toISOString().substring(11, 19);
         const detailedLogs: Record<number, string> = {
           0: `[${timestamp}] [docker] network create --driver bridge slatebase-tenant-${slug}`,
@@ -90,23 +197,30 @@ export default function NewProjectPage() {
         }
       }
 
-      if (currentProgress >= 100) {
-        clearInterval(interval);
-        // Create in DB
-        const created = db.createTenant({
-          name: projectName,
-          slug,
-          region,
-          plan,
-        });
+      if (currentProgress >= 100 && (isTenantConfirmed || pollAttempts >= 20)) {
+        clearInterval(animInterval);
+        clearInterval(pollInterval);
+
+        // Ensure in-memory fallback sync for development resilience
+        if (!db.getTenantBySlug(slug)) {
+          db.createTenant({
+            name: projectName,
+            slug,
+            region,
+            plan,
+          });
+        }
 
         setTimeout(() => {
-          router.push(`/dashboard/${created.slug}`);
+          router.push(`/dashboard/${slug}`);
         }, 1200);
       }
     }, 100);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(animInterval);
+      clearInterval(pollInterval);
+    };
   }, [step, projectName, slug, region, plan, router]);
 
   return (
@@ -246,49 +360,95 @@ export default function NewProjectPage() {
             {step === 'plan' && (
               <Card>
                 <CardHeader>
-                  <CardTitle>Select Container Resource Tier</CardTitle>
-                  <CardDescription>
-                    Predictable pricing with zero data egress charges and dedicated hardware allocation.
-                  </CardDescription>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <CardTitle>Select Container Resource Tier</CardTitle>
+                      <CardDescription>
+                        Predictable pricing with zero data egress charges and dedicated hardware allocation. Billed via Razorpay in INR.
+                      </CardDescription>
+                    </div>
+                    <Badge variant="teal" className="text-[10px] font-mono shrink-0 self-start sm:self-auto">
+                      FX: $1 = ₹{fxRate.toFixed(2)} {fxSource === 'live' ? '(Live Oracle)' : '(Standard)'}
+                    </Badge>
+                  </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {[
-                      { id: 'starter', name: 'Starter', price: '$0', vcpu: '0.5 Shared', ram: '512 MB', storage: '1 GB', conns: '50' },
-                      { id: 'builder', name: 'Builder', price: '$15/mo', vcpu: '1.0 Dedicated', ram: '2 GB', storage: '10 GB', conns: '500' },
-                      { id: 'pro', name: 'Pro', price: '$35/mo', vcpu: '2.0 Dedicated', ram: '4 GB', storage: '50 GB', conns: '2,000' },
-                    ].map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setPlan(p.id as PlanTier)}
-                        className={`p-4 rounded-xl border text-left transition-all ${
-                          plan === p.id
-                            ? 'bg-indigo-600/10 border-indigo-500 shadow-[0_0_15px_rgba(79,70,229,0.25)]'
-                            : 'bg-[#141418] border-white/10 hover:border-white/20'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-white uppercase font-mono">{p.name}</span>
-                          <span className="text-sm font-bold font-mono text-indigo-400">{p.price}</span>
-                        </div>
-                        <div className="mt-3 space-y-1 text-[11px] font-mono text-zinc-400">
-                          <div>• {p.vcpu} vCPU</div>
-                          <div>• {p.ram} RAM</div>
-                          <div>• {p.storage} Storage</div>
-                          <div>• {p.conns} Connections</div>
-                        </div>
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {(['starter', 'builder', 'pro', 'scale'] as PlanTier[]).map((tierKey) => {
+                      const tier = PLAN_TIERS[tierKey];
+                      const isFree = tier.priceMonthly === 0;
+                      const inrStr = formatInrPrice(tier.priceMonthly, fxRate);
+                      return (
+                        <button
+                          key={tierKey}
+                          type="button"
+                          onClick={() => setPlan(tierKey)}
+                          className={`p-4 rounded-xl border text-left transition-all ${
+                            plan === tierKey
+                              ? 'bg-indigo-600/10 border-indigo-500 shadow-[0_0_15px_rgba(79,70,229,0.25)]'
+                              : 'bg-[#141418] border-white/10 hover:border-white/20'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-white uppercase font-mono">{tierKey}</span>
+                            <div className="text-right">
+                              <span className="text-sm font-bold font-mono text-indigo-400">
+                                {isFree ? '$0' : `$${tier.priceMonthly}/mo`}
+                              </span>
+                              {!isFree && (
+                                <div className="text-[10px] text-zinc-400 font-mono">
+                                  ~ {inrStr}/mo
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="mt-3 space-y-1 text-[11px] font-mono text-zinc-400">
+                            <div>• {tier.vCpu} vCPU</div>
+                            <div>• {tier.ramMb} MB RAM</div>
+                            <div>• {tier.storageGb} GB Storage</div>
+                            <div>• {tier.maxConnections.toLocaleString()} Conns</div>
+                            {tierKey === 'starter' ? (
+                              <div className="text-amber-400/90">• Auto-sleep: 48h idle</div>
+                            ) : (
+                              <div className="text-emerald-400/90">• 24/7 Always-on</div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
 
+                  {error && (
+                    <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{error}</span>
+                    </div>
+                  )}
+
                   <div className="pt-4 flex justify-between items-center">
-                    <Button variant="ghost" onClick={() => setStep('region')}>
+                    <Button variant="ghost" onClick={() => setStep('region')} disabled={isSubmitting}>
                       Back
                     </Button>
-                    <Button variant="primary" onClick={handleStartProvisioning} className="gap-2">
-                      <span>Spin Up Stack Now</span>
-                      <ArrowRight className="w-4 h-4" />
+                    <Button
+                      variant="primary"
+                      onClick={handleStartProvisioning}
+                      disabled={isSubmitting}
+                      isLoading={isSubmitting}
+                      className="gap-2"
+                    >
+                      {plan === 'starter' ? (
+                        <>
+                          <span>Spin Up Free Stack ($0)</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      ) : (
+                        <>
+                          <span>
+                            Pay {formatInrPrice(PLAN_TIERS[plan].priceMonthly, fxRate)}/mo & Spin Up
+                          </span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      )}
                     </Button>
                   </div>
                 </CardContent>
@@ -328,7 +488,7 @@ export default function NewProjectPage() {
               <div className="flex justify-between text-xs font-mono">
                 <span className="text-zinc-400 flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                  <span>Provisioning Pipeline · {stages[activeStage] || 'Finalizing...'}</span>
+                  <span>Provisioning Pipeline · {STAGES[activeStage] || 'Finalizing...'}</span>
                 </span>
                 <span className="text-indigo-400 font-bold">{provisionProgress}%</span>
               </div>

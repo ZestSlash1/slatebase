@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Search, Copy, Check, ExternalLink, Activity } from 'lucide-react';
+import { Search, Copy, Check, ExternalLink } from 'lucide-react';
 import { Tenant } from '@slatebase/db';
 import { Badge, Button } from '@slatebase/ui';
 
@@ -23,9 +23,35 @@ export const DashboardHeader: React.FC<DashboardHeaderProps> = ({ tenant }) => {
       {/* Left: Project Status & Endpoint */}
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span
+            className={`w-2 h-2 rounded-full ${
+              tenant.status === 'active'
+                ? 'bg-emerald-400 animate-pulse'
+                : tenant.status === 'sleeping'
+                ? 'bg-amber-400'
+                : tenant.status === 'degraded'
+                ? 'bg-rose-400 animate-pulse'
+                : tenant.status === 'waking'
+                ? 'bg-indigo-400 animate-pulse'
+                : 'bg-zinc-500'
+            }`}
+          />
           <h2 className="text-sm font-semibold text-white tracking-tight">{tenant.name}</h2>
-          <Badge variant="success" dot className="capitalize text-[10px]">
+          <Badge
+            variant={
+              tenant.status === 'active'
+                ? 'success'
+                : tenant.status === 'sleeping'
+                ? 'warning'
+                : tenant.status === 'degraded'
+                ? 'error'
+                : tenant.status === 'waking'
+                ? 'info'
+                : 'default'
+            }
+            dot
+            className="capitalize text-[10px]"
+          >
             {tenant.status}
           </Badge>
         </div>
