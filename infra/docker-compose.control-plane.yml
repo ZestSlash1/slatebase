@@ -1,0 +1,63 @@
+# ==============================================================================
+# Slatebase Control Plane — marketing/dashboard site + provisioning service
+# Build & run from the monorepo root:
+#   docker compose -f infra/docker-compose.control-plane.yml up -d --build
+# Assumes the `traefik-public` external network and Traefik (infra/traefik) are
+# already running, per infra/traefik/README and infra/cloudflare-tunnel.
+# ==============================================================================
+version: "3.8"
+
+networks:
+  traefik-public:
+    external: true
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    container_name: slatebase-web
+    restart: unless-stopped
+    networks:
+      - traefik-public
+    environment:
+      - NODE_ENV=production
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.slatebase-web.rule=Host(`slatebase.dev`) || Host(`www.slatebase.dev`)"
+      - "traefik.http.routers.slatebase-web.entrypoints=websecure"
+      - "traefik.http.routers.slatebase-web.tls.certresolver=letsencrypt"
+      - "traefik.http.services.slatebase-web.loadbalancer.server.port=3005"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "512M"
+
+  provisioning:
+    build:
+      context: ..
+      dockerfile: apps/provisioning-svc/Dockerfile
+    container_name: slatebase-provisioning
+    restart: unless-stopped
+    networks:
+      - traefik-public
+    environment:
+      - NODE_ENV=production
+      - PORT=4050
+      - HOST=0.0.0.0
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+    volumes:
+      # Required so this service can provision/manage tenant containers on the host.
+      - /var/run/docker.sock:/var/run/docker.sock
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.slatebase-provisioning.rule=Host(`api.slatebase.dev`)"
+      - "traefik.http.routers.slatebase-provisioning.entrypoints=websecure"
+      - "traefik.http.routers.slatebase-provisioning.tls.certresolver=letsencrypt"
+      - "traefik.http.services.slatebase-provisioning.loadbalancer.server.port=4050"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: "512M"

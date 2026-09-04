@@ -43,7 +43,7 @@ export default function StatusPage() {
         <div className="rounded-2xl border border-white/[0.08] bg-[#0D0D10] p-6">
           <h2 className="text-white font-semibold mb-2">Live metrics</h2>
           <p className="text-sm text-zinc-400 leading-relaxed">
-            Automated uptime monitoring is being finalized. Once it's live, this page will show real request
+            Automated uptime monitoring is being finalized. Once it&apos;s live, this page will show real request
             success rate, response times, and incident history — not a placeholder number. Check back soon, or
             follow <a href="https://appwrite.io/docs" target="_blank" rel="noreferrer" className="underline hover:text-zinc-300 transition-colors">product updates</a> for when it ships.
           </p>

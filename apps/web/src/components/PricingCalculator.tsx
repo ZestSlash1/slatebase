@@ -128,7 +128,7 @@ export const PricingCalculator: React.FC = () => {
           <div className="p-4 rounded-xl bg-zinc-900/60 border border-white/[0.06] text-xs text-zinc-400 flex items-start gap-3">
             <ShieldCheck className="w-4 h-4 text-teal-400 shrink-0 mt-0.5" />
             <span>
-              All Slatebase tiers include unlimited API requests, automatic Let\'s Encrypt SSL, and dedicated MariaDB + Redis storage. No surprise egress invoices.
+              All Slatebase tiers include unlimited API requests, automatic Let&apos;s Encrypt SSL, and dedicated MariaDB + Redis storage. No surprise egress invoices.
             </span>
           </div>
         </div>

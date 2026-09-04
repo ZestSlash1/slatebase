@@ -82,7 +82,7 @@ export default function LogsConsolePage({ params }: { params: Promise<{ slug: st
                 <Badge variant="success" dot>Streaming Active</Badge>
               </div>
               <p className="text-xs text-zinc-400 mt-1">
-                Real-time aggregated stdout/stderr logs across your tenant\'s isolated Docker containers.
+                Real-time aggregated stdout/stderr logs across your tenant&apos;s isolated Docker containers.
               </p>
             </div>
 
@@ -146,7 +146,7 @@ export default function LogsConsolePage({ params }: { params: Promise<{ slug: st
               {/* Level Filter */}
               <select
                 value={levelFilter}
-                onChange={(e) => setLevelFilter(e.target.value as any)}
+                onChange={(e) => setLevelFilter(e.target.value as 'all' | 'info' | 'warn' | 'error')}
                 className="bg-[#1A1A22] text-xs font-mono text-zinc-300 border border-white/10 rounded px-2.5 py-1.5 focus:outline-none"
               >
                 <option value="all">All Levels</option>

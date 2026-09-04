@@ -163,7 +163,7 @@ export default async ({ req, res, log, error }: any) => {
                   <div className="flex items-center gap-3">
                     <select
                       value={runtime}
-                      onChange={(e) => setRuntime(e.target.value as any)}
+                      onChange={(e) => setRuntime(e.target.value as 'node-22' | 'python-3.12' | 'deno-2.0')}
                       className="bg-[#1A1A22] text-xs font-mono text-zinc-300 border border-white/10 rounded px-2 py-1 focus:outline-none"
                     >
                       <option value="node-22">Node.js 22 LTS</option>
@@ -206,7 +206,7 @@ export default async ({ req, res, log, error }: any) => {
 
                   <div className="font-mono text-[11px] space-y-1 text-zinc-400 min-h-[70px]">
                     {execLogs.length === 0 ? (
-                      <span className="text-zinc-600">Click 'Test Execute' to invoke this function in a sandbox...</span>
+                      <span className="text-zinc-600">Click &apos;Test Execute&apos; to invoke this function in a sandbox...</span>
                     ) : (
                       execLogs.map((log, i) => (
                         <div key={i} className={log.includes('RESPONSE') ? 'text-teal-300 font-semibold' : ''}>

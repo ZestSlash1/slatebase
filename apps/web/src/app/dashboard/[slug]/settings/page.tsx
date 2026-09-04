@@ -164,7 +164,7 @@ export default function SettingsConsolePage({ params }: { params: Promise<{ slug
                     </div>
                     <div className="text-[11px] text-emerald-400 flex items-center gap-1.5 mt-1">
                       <Check className="w-3.5 h-3.5" />
-                      <span>Traefik will auto-provision a Let's Encrypt certificate once DNS propagates.</span>
+                      <span>Traefik will auto-provision a Let&apos;s Encrypt certificate once DNS propagates.</span>
                     </div>
                   </div>
                 )}

@@ -270,13 +270,13 @@ export default function MarketingPage() {
             <div className="why-item">
               <h3 className="text-white font-semibold mb-2">Faster to first query</h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
-                Most backends make you configure before you can build. We flip that — you're querying real data in your first session.
+                Most backends make you configure before you can build. We flip that — you&apos;re querying real data in your first session.
               </p>
             </div>
             <div className="why-item">
               <h3 className="text-white font-semibold mb-2">Fair pricing</h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
-                No surprise egress bills. Plans are flat and predictable, and you'll see exactly what you're paying for before you commit.
+                No surprise egress bills. Plans are flat and predictable, and you&apos;ll see exactly what you&apos;re paying for before you commit.
               </p>
             </div>
             <div className="why-item">
@@ -298,7 +298,7 @@ export default function MarketingPage() {
               Flat, predictable plans
             </h2>
             <p className="mt-3 text-sm text-zinc-400">
-              We pass wholesale European compute rates through to you, and you'll see exactly what you're paying for before you commit — no surprise egress bills.
+              We pass wholesale European compute rates through to you, and you&apos;ll see exactly what you&apos;re paying for before you commit — no surprise egress bills.
             </p>
           </div>
 
@@ -310,7 +310,7 @@ export default function MarketingPage() {
       <section className="py-20 border-t border-white/[0.06] bg-gradient-to-b from-[#0A0A0B] to-[#12121A] text-center">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           <h2 className="text-3xl sm:text-5xl font-bold text-white tracking-tight">
-            Ship your backend before your coffee's cold.
+            Ship your backend before your coffee&apos;s cold.
           </h2>
           <div className="mt-8 flex justify-center">
             <Link href="/dashboard/new">
@@ -328,9 +328,9 @@ export default function MarketingPage() {
         <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 flex items-start gap-3 text-xs text-zinc-500 leading-relaxed">
           <ShieldCheck className="w-4 h-4 text-zinc-500 shrink-0 mt-0.5" />
           <p>
-            Slatebase is in public beta. We're transparent about it:{' '}
+            Slatebase is in public beta. We&apos;re transparent about it:{' '}
             <Link href="/status" className="underline hover:text-zinc-300 transition-colors">our status page</Link>{' '}
-            shows real uptime, and we don't yet offer a formal SLA. Early users get grandfathered pricing when that changes.
+            shows real uptime, and we don&apos;t yet offer a formal SLA. Early users get grandfathered pricing when that changes.
           </p>
         </div>
       </section>
